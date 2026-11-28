@@ -9,13 +9,18 @@ namespace RAQEEB.DTOs.Diagnostics
 
         public string TestName { get; set; } = string.Empty;
 
-        public string ResultValue { get; set; } = string.Empty;
+        public string? ResultValue { get; set; }
 
         public string? Unit { get; set; }
 
         public string? Flag { get; set; }
 
         public DateTime RecordedAt { get; set; }
+
+        // Identifier of attached PDF report
+        public Guid? DiagnosticFileId { get; set; }
+
+        public Guid? FileId => DiagnosticFileId;
 
         public string? FileName { get; set; }
 

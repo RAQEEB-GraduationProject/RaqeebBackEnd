@@ -226,7 +226,6 @@ namespace RAQEEB.Data
                     .HasMaxLength(200);
 
                 entity.Property(l => l.ResultValue)
-                    .IsRequired()
                     .HasMaxLength(50);
 
                 entity.Property(l => l.Unit)

@@ -1,3 +1,4 @@
+using RAQEEB.DTOs.Common;
 using RAQEEB.DTOs.Diagnostics;
 
 namespace RAQEEB.Services.Patients
@@ -7,6 +8,14 @@ namespace RAQEEB.Services.Patients
         Found,
         PatientNotFound,
         FileNotFound
+    }
+
+    public enum CreateDiagnosticStatus
+    {
+        Created,
+        PatientNotFound,
+        PatientInactive,
+        ValidationError
     }
 
     public class DiagnosticFileResult
@@ -30,5 +39,11 @@ namespace RAQEEB.Services.Patients
 
         Task<(DiagnosticFileStatus Status, DiagnosticFileResult? File)>
             GetFileAsync(Guid patientId, Guid fileId);
+
+        Task<(CreateDiagnosticStatus Status, LabResultResponseDto? Result, List<ApiError>? Errors)>
+            CreateLabResultAsync(Guid patientId, CreateLabResultDto dto);
+
+        Task<(CreateDiagnosticStatus Status, ImagingResponseDto? Result, List<ApiError>? Errors)>
+            CreateImagingAsync(Guid patientId, CreateImagingDto dto);
     }
 }
