@@ -84,5 +84,92 @@ namespace RAQEEB.Controllers
                 )
             );
         }
+
+        // PUT: api/Patients/{patientId}/medical-history/{entryId}
+        // Full replacement: type, name, date and notes must all be in the body.
+        // Admin: any patient in the hospital.
+        // Doctor: only patients assigned to them.
+        [HttpPut("medical-history/{entryId:guid}")]
+        [Authorize(Roles = "Admin,Doctor")]
+        public async Task<IActionResult> UpdateMedicalHistoryEntry(
+            Guid patientId,
+            Guid entryId,
+            [FromBody] UpdateMedicalHistoryEntryDto dto)
+        {
+            var (status, entry) = await _medicalHistoryService
+                .UpdateEntryAsync(patientId, entryId, dto);
+
+            var failure = ToFailure<MedicalHistoryEntryResponseDto>(status);
+
+            if (failure != null)
+            {
+                return failure;
+            }
+
+            return Ok(
+                ApiResponse<MedicalHistoryEntryResponseDto>.SuccessResponse(
+                    entry!,
+                    "Medical history entry updated successfully."
+                )
+            );
+        }
+
+        // DELETE: api/Patients/{patientId}/medical-history/{entryId}
+        // Soft delete: the record is hidden but stays in the database.
+        // Admin: any patient in the hospital.
+        // Doctor: only patients assigned to them.
+        [HttpDelete("medical-history/{entryId:guid}")]
+        [Authorize(Roles = "Admin,Doctor")]
+        public async Task<IActionResult> DeleteMedicalHistoryEntry(
+            Guid patientId,
+            Guid entryId)
+        {
+            var status = await _medicalHistoryService
+                .DeleteEntryAsync(patientId, entryId);
+
+            var failure = ToFailure<object>(status);
+
+            if (failure != null)
+            {
+                return failure;
+            }
+
+            return NoContent();
+        }
+
+        // Turns a failed update / delete status into the matching error response
+        // (null when the operation succeeded).
+        private IActionResult? ToFailure<T>(ModifyMedicalHistoryStatus status)
+        {
+            switch (status)
+            {
+                case ModifyMedicalHistoryStatus.PatientNotFound:
+                    return NotFound(
+                        ApiResponse<T>.FailureResponse(
+                            "PATIENT_NOT_FOUND",
+                            "Patient not found or you do not have access to this patient."
+                        )
+                    );
+
+                case ModifyMedicalHistoryStatus.PatientInactive:
+                    return Conflict(
+                        ApiResponse<T>.FailureResponse(
+                            "PATIENT_INACTIVE",
+                            "Cannot change the medical history of an inactive patient."
+                        )
+                    );
+
+                case ModifyMedicalHistoryStatus.EntryNotFound:
+                    return NotFound(
+                        ApiResponse<T>.FailureResponse(
+                            "ENTRY_NOT_FOUND",
+                            "Medical history entry not found for this patient."
+                        )
+                    );
+
+                default:
+                    return null;
+            }
+        }
     }
 }
