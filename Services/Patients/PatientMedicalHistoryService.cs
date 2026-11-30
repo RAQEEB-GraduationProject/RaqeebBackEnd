@@ -116,6 +116,98 @@ namespace RAQEEB.Services.Patients
                 });
         }
 
+        public async Task<(ModifyMedicalHistoryStatus Status, MedicalHistoryEntryResponseDto? Entry)>
+            UpdateEntryAsync(Guid patientId, Guid entryId, UpdateMedicalHistoryEntryDto dto)
+        {
+            // 1. Find the record (patient access, active patient, active record).
+            var (status, entry) = await FindEditableEntryAsync(patientId, entryId);
+
+            if (entry == null)
+            {
+                return (status, null);
+            }
+
+            // 2. Replace the details (same cleaning rules as when creating).
+            entry.Type = Enum.Parse<MedicalHistoryType>(dto.Type, ignoreCase: true);
+            entry.Name = dto.Name.Trim();
+            entry.EventDate = dto.Date;
+            entry.Notes = string.IsNullOrWhiteSpace(dto.Notes)
+                ? null
+                : dto.Notes.Trim();
+
+            await _context.SaveChangesAsync();
+
+            // 3. Return the updated record.
+            return (
+                ModifyMedicalHistoryStatus.Success,
+                new MedicalHistoryEntryResponseDto
+                {
+                    Id = entry.Id,
+                    PatientId = entry.PatientId,
+                    Type = entry.Type.ToString(),
+                    Name = entry.Name,
+                    Date = entry.EventDate,
+                    Notes = entry.Notes,
+                    CreatedAt = entry.CreatedAt
+                });
+        }
+
+        public async Task<ModifyMedicalHistoryStatus> DeleteEntryAsync(
+            Guid patientId,
+            Guid entryId)
+        {
+            // 1. Find the record (patient access, active patient, active record).
+            var (status, entry) = await FindEditableEntryAsync(patientId, entryId);
+
+            if (entry == null)
+            {
+                return status;
+            }
+
+            // 2. Soft delete: the row stays in the database.
+            entry.IsActive = false;
+
+            await _context.SaveChangesAsync();
+
+            return ModifyMedicalHistoryStatus.Success;
+        }
+
+        // Shared by update and delete. Returns the ACTIVE record only when:
+        //   - the patient exists and the current user may access it,
+        //   - the patient is active,
+        //   - the record belongs to THIS patient and is not deleted.
+        private async Task<(ModifyMedicalHistoryStatus Status, PatientMedicalHistoryEntry? Entry)>
+            FindEditableEntryAsync(Guid patientId, Guid entryId)
+        {
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return (ModifyMedicalHistoryStatus.PatientNotFound, null);
+            }
+
+            if (!patient.IsActive)
+            {
+                return (ModifyMedicalHistoryStatus.PatientInactive, null);
+            }
+
+            var entry = await _context.PatientMedicalHistoryEntries
+                .FirstOrDefaultAsync(e =>
+                    e.Id == entryId &&
+                    e.PatientId == patient.Id &&
+                    e.IsActive);
+
+            if (entry == null)
+            {
+                return (ModifyMedicalHistoryStatus.EntryNotFound, null);
+            }
+
+            return (ModifyMedicalHistoryStatus.Success, entry);
+        }
+
         private static MedicalHistoryItemDto ToItem(
             PatientMedicalHistoryEntry entry)
         {
