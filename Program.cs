@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -157,6 +157,10 @@ builder.Services.AddScoped<IPatientDiagnosticsService, PatientDiagnosticsService
 builder.Services.AddScoped<IPatientJournalService, PatientJournalService>();
 
 builder.Services.AddScoped<IPatientAppointmentsService, PatientAppointmentsService>();
+
+builder.Services.AddScoped<IPatientChemotherapyService, PatientChemotherapyService>();
+
+builder.Services.AddScoped<IPatientTreatmentsService, PatientTreatmentsService>();
 
 // Daily check-in symptom library: read once from Data/SymptomLibrary/raqeeb_symptoms.json, kept in memory.
 builder.Services.AddSingleton<ISymptomLibrary, SymptomLibrary>();
