@@ -320,6 +320,11 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 
 app.UseHttpsRedirection();
 
+// Dashboard (React build in wwwroot): "/" serves wwwroot/index.html, and the JS/CSS files are served as static files.
+// Only files inside wwwroot are public - appsettings*.json and the app files are not.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 // Use CORS policy
 app.UseCors("Frontend");
 
@@ -339,6 +344,15 @@ app.Use(async (context, next) =>
 });
 
 app.MapControllers();
+
+// Unknown /api/... address -> JSON 404 (never the dashboard page), so API clients get a clear error.
+app.Map("/api/{**rest}", () => Results.NotFound(
+    ApiResponse<object>.FailureResponse("NOT_FOUND", "API endpoint not found.")))
+    .ExcludeFromDescription(); // not shown in Swagger
+
+// Any other address (e.g. /patients/123) -> the dashboard's index.html, so React Router can show the page
+// (also after a browser refresh). If the dashboard is not built into wwwroot, this simply returns 404.
+app.MapFallbackToFile("index.html");
 
 app.Run();
 
