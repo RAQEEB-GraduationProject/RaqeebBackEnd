@@ -113,6 +113,9 @@ namespace RAQEEB.Data
 
             // 5. Labs, imaging and their PDF reports.
             await SeedDemoDiagnosticsAsync(context, fileStorage, patientId.Value);
+
+            // 6. Chemotherapy protocols and medication treatments.
+            await SeedDemoChemotherapyAndTreatmentsAsync(context, patientId.Value);
         }
 
         private static async Task<ApplicationUser?> EnsureDemoUserAsync(
@@ -439,5 +442,111 @@ namespace RAQEEB.Data
 
         private static string Slug(string name) =>
             name.ToLowerInvariant().Replace(' ', '_');
+
+        private static async Task SeedDemoChemotherapyAndTreatmentsAsync(
+            ApplicationDbContext context,
+            Guid patientId)
+        {
+            var chemotherapies = new List<PatientChemotherapy>
+            {
+                new()
+                {
+                    Id = G("d1a70001"),
+                    PatientId = patientId,
+                    ProtocolName = "AC-T",
+                    StartDate = new DateOnly(2026, 11, 1),
+                    TotalCycles = 8,
+                    CurrentCycle = 3,
+                    CurrentCycleDay = 5,
+                    DoseAdjustment = null,
+                    TreatmentStatus = "Active",
+                    Notes = "Patient is responding well with mild post-infusion fatigue.",
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                },
+                new()
+                {
+                    Id = G("d1a70002"),
+                    PatientId = patientId,
+                    ProtocolName = "Weekly Paclitaxel",
+                    StartDate = new DateOnly(2026, 5, 1),
+                    TotalCycles = 6,
+                    CurrentCycle = 6,
+                    CurrentCycleDay = 1,
+                    DoseAdjustment = "Reduced dose by 15% on cycle 5 due to peripheral neuropathy",
+                    TreatmentStatus = "Completed",
+                    Notes = null,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                }
+            };
+
+            foreach (var item in chemotherapies)
+            {
+                if (!await context.PatientChemotherapies.AnyAsync(c => c.Id == item.Id))
+                {
+                    context.PatientChemotherapies.Add(item);
+                }
+            }
+
+            var treatments = new List<PatientTreatment>
+            {
+                new()
+                {
+                    Id = G("e2b80001"),
+                    PatientId = patientId,
+                    MedicationName = "Ondansetron",
+                    Dose = "8 mg",
+                    Frequency = "Every 8 hours as needed",
+                    Route = "Oral",
+                    StartDate = new DateOnly(2026, 11, 1),
+                    EndDate = null,
+                    Instructions = "Take 30 minutes before meals for nausea.",
+                    Status = "Active",
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                },
+                new()
+                {
+                    Id = G("e2b80002"),
+                    PatientId = patientId,
+                    MedicationName = "Dexamethasone",
+                    Dose = "4 mg",
+                    Frequency = "Twice daily",
+                    Route = "Oral",
+                    StartDate = new DateOnly(2026, 11, 1),
+                    EndDate = null,
+                    Instructions = "Take after breakfast and lunch for 3 days post-infusion.",
+                    Status = "Active",
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                },
+                new()
+                {
+                    Id = G("e2b80003"),
+                    PatientId = patientId,
+                    MedicationName = "Paracetamol",
+                    Dose = "500 mg",
+                    Frequency = "Twice daily",
+                    Route = "Oral",
+                    StartDate = new DateOnly(2026, 10, 15),
+                    EndDate = new DateOnly(2026, 10, 25),
+                    Instructions = null,
+                    Status = "Discontinued",
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                }
+            };
+
+            foreach (var item in treatments)
+            {
+                if (!await context.PatientTreatments.AnyAsync(t => t.Id == item.Id))
+                {
+                    context.PatientTreatments.Add(item);
+                }
+            }
+
+            await context.SaveChangesAsync();
+        }
     }
 }

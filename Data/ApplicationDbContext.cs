@@ -42,6 +42,10 @@ namespace RAQEEB.Data
 
         public DbSet<PatientAlert> PatientAlerts => Set<PatientAlert>();
 
+        public DbSet<PatientChemotherapy> PatientChemotherapies => Set<PatientChemotherapy>();
+
+        public DbSet<PatientTreatment> PatientTreatments => Set<PatientTreatment>();
+
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
@@ -493,6 +497,85 @@ namespace RAQEEB.Data
 
                 // Dashboard: open alerts per patient, newest first.
                 entity.HasIndex(a => new { a.PatientId, a.AcknowledgedAt, a.CreatedAt });
+            });
+
+            builder.Entity<PatientChemotherapy>(entity =>
+            {
+                entity.HasKey(c => c.Id);
+
+                entity.Property(c => c.ProtocolName)
+                    .IsRequired()
+                    .HasMaxLength(200);
+
+                entity.Property(c => c.StartDate)
+                    .HasColumnType("date");
+
+                entity.Property(c => c.DoseAdjustment)
+                    .HasMaxLength(500);
+
+                entity.Property(c => c.TreatmentStatus)
+                    .IsRequired()
+                    .HasMaxLength(30);
+
+                entity.Property(c => c.Notes)
+                    .HasMaxLength(2000);
+
+                entity.Property(c => c.IsActive)
+                    .HasDefaultValue(true);
+
+                entity.Property(c => c.CreatedAt)
+                    .HasDefaultValueSql("GETUTCDATE()");
+
+                entity.HasOne(c => c.Patient)
+                    .WithMany()
+                    .HasForeignKey(c => c.PatientId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(c => new { c.PatientId, c.StartDate });
+            });
+
+            builder.Entity<PatientTreatment>(entity =>
+            {
+                entity.HasKey(t => t.Id);
+
+                entity.Property(t => t.MedicationName)
+                    .IsRequired()
+                    .HasMaxLength(200);
+
+                entity.Property(t => t.Dose)
+                    .HasMaxLength(100);
+
+                entity.Property(t => t.Frequency)
+                    .HasMaxLength(100);
+
+                entity.Property(t => t.Route)
+                    .HasMaxLength(100);
+
+                entity.Property(t => t.StartDate)
+                    .HasColumnType("date");
+
+                entity.Property(t => t.EndDate)
+                    .HasColumnType("date");
+
+                entity.Property(t => t.Instructions)
+                    .HasMaxLength(1000);
+
+                entity.Property(t => t.Status)
+                    .IsRequired()
+                    .HasMaxLength(30);
+
+                entity.Property(t => t.IsActive)
+                    .HasDefaultValue(true);
+
+                entity.Property(t => t.CreatedAt)
+                    .HasDefaultValueSql("GETUTCDATE()");
+
+                entity.HasOne(t => t.Patient)
+                    .WithMany()
+                    .HasForeignKey(t => t.PatientId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(t => new { t.PatientId, t.Status, t.StartDate });
             });
         }
     }
