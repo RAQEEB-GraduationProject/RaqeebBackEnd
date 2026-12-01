@@ -239,6 +239,151 @@ namespace RAQEEB.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("RAQEEB.Entities.CheckInAnswer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AnswerLabelAr")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("AnswerLabelEn")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("CheckInSymptomId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("GradeHint")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsUrgent")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("QuestionId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("QuestionOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("QuestionTextAr")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("QuestionTextEn")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckInSymptomId");
+
+                    b.ToTable("CheckInAnswers");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.CheckInSymptom", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CheckInId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("Grade")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsUrgent")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("RiskLevel")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("SymptomCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("SymptomNameAr")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("SymptomNameEn")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckInId");
+
+                    b.HasIndex("SymptomCode");
+
+                    b.ToTable("CheckInSymptoms");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.DailyCheckIn", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CheckInDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("HasUrgent")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LibraryVersion")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int?>("OverallGrade")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RiskLevel")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("SubmittedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<string>("SubmittedByUserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubmittedByUserId");
+
+                    b.HasIndex("PatientId", "CheckInDate");
+
+                    b.ToTable("DailyCheckIns");
+                });
+
             modelBuilder.Entity("RAQEEB.Entities.DiagnosticFile", b =>
                 {
                     b.Property<Guid>("Id")
@@ -472,6 +617,50 @@ namespace RAQEEB.Migrations
                         .HasFilter("[MedicalRecordNumber] IS NOT NULL");
 
                     b.ToTable("Patients");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.PatientAlert", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("AcknowledgedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AcknowledgedByUserId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<Guid?>("CheckInId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AcknowledgedByUserId");
+
+                    b.HasIndex("CheckInId");
+
+                    b.HasIndex("PatientId", "AcknowledgedAt", "CreatedAt");
+
+                    b.ToTable("PatientAlerts");
                 });
 
             modelBuilder.Entity("RAQEEB.Entities.PatientAppointment", b =>
@@ -708,6 +897,47 @@ namespace RAQEEB.Migrations
                     b.Navigation("Hospital");
                 });
 
+            modelBuilder.Entity("RAQEEB.Entities.CheckInAnswer", b =>
+                {
+                    b.HasOne("RAQEEB.Entities.CheckInSymptom", "CheckInSymptom")
+                        .WithMany("Answers")
+                        .HasForeignKey("CheckInSymptomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CheckInSymptom");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.CheckInSymptom", b =>
+                {
+                    b.HasOne("RAQEEB.Entities.DailyCheckIn", "CheckIn")
+                        .WithMany("Symptoms")
+                        .HasForeignKey("CheckInId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CheckIn");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.DailyCheckIn", b =>
+                {
+                    b.HasOne("RAQEEB.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RAQEEB.Entities.ApplicationUser", "SubmittedBy")
+                        .WithMany()
+                        .HasForeignKey("SubmittedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Patient");
+
+                    b.Navigation("SubmittedBy");
+                });
+
             modelBuilder.Entity("RAQEEB.Entities.DiagnosticFile", b =>
                 {
                     b.HasOne("RAQEEB.Entities.Patient", "Patient")
@@ -772,6 +1002,31 @@ namespace RAQEEB.Migrations
                     b.Navigation("Hospital");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.PatientAlert", b =>
+                {
+                    b.HasOne("RAQEEB.Entities.ApplicationUser", "AcknowledgedBy")
+                        .WithMany()
+                        .HasForeignKey("AcknowledgedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RAQEEB.Entities.DailyCheckIn", "CheckIn")
+                        .WithMany()
+                        .HasForeignKey("CheckInId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RAQEEB.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AcknowledgedBy");
+
+                    b.Navigation("CheckIn");
+
+                    b.Navigation("Patient");
                 });
 
             modelBuilder.Entity("RAQEEB.Entities.PatientAppointment", b =>
@@ -848,6 +1103,16 @@ namespace RAQEEB.Migrations
                         .IsRequired();
 
                     b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.CheckInSymptom", b =>
+                {
+                    b.Navigation("Answers");
+                });
+
+            modelBuilder.Entity("RAQEEB.Entities.DailyCheckIn", b =>
+                {
+                    b.Navigation("Symptoms");
                 });
 
             modelBuilder.Entity("RAQEEB.Entities.Hospital", b =>

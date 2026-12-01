@@ -9,9 +9,12 @@ using RAQEEB.Common;
 using RAQEEB.Data;
 using RAQEEB.DTOs.Common;
 using RAQEEB.Entities;
+using RAQEEB.Services.Alerts;
 using RAQEEB.Services.Auth;
+using RAQEEB.Services.CheckIns;
 using RAQEEB.Services.Diagnostics;
 using RAQEEB.Services.Patients;
+using RAQEEB.Services.Symptoms;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -155,6 +158,14 @@ builder.Services.AddScoped<IPatientJournalService, PatientJournalService>();
 
 builder.Services.AddScoped<IPatientAppointmentsService, PatientAppointmentsService>();
 
+// Daily check-in symptom library: read once from Data/SymptomLibrary/raqeeb_symptoms.json, kept in memory.
+builder.Services.AddSingleton<ISymptomLibrary, SymptomLibrary>();
+
+// Daily check-ins (CTCAE grading) and care-team alerts.
+builder.Services.AddScoped<ICheckInService, CheckInService>();
+
+builder.Services.AddScoped<IAlertService, AlertService>();
+
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -259,6 +270,10 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+// Load the symptom library now: a missing or broken file stops startup with a clear list of problems,
+// instead of failing later when a patient opens the Symptoms screen.
+app.Services.GetRequiredService<ISymptomLibrary>();
+
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
@@ -294,7 +309,9 @@ using (var scope = app.Services.CreateScope())
 // Configure the HTTP request pipeline.
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
+// Swagger: always on in Development; on the server only when "Swagger:Enabled" is true
+// (set in appsettings.json, can be switched off with the env var Swagger__Enabled=false).
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
     // app.MapOpenApi();
     app.UseSwagger();

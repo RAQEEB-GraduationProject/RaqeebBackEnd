@@ -6,7 +6,9 @@ namespace RAQEEB.Services.Auth
     {
         Success,
         InvalidCredentials,   // wrong username / password, or inactive account
-        LockedOut             // too many wrong passwords in a row
+        LockedOut,            // too many wrong passwords in a row
+        RoleNotAllowed,       // mobile app: account does not have the chosen role (loginAs)
+        PatientProfileMissing // mobile app: Patient account without a patient profile yet
     }
 
     public class LoginResult

@@ -77,6 +77,32 @@ namespace RAQEEB.Services.Auth
                     .FirstOrDefaultAsync();
             }
 
+            // Mobile app login (loginAs = "Patient" or "Caregiver").
+            // Checked only AFTER the password is correct, so these answers
+            // never reveal whether an account exists.
+            if (!string.IsNullOrWhiteSpace(loginDto.LoginAs))
+            {
+                var wanted = roles.FirstOrDefault(r =>
+                    string.Equals(r, loginDto.LoginAs.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                if (wanted == null)
+                {
+                    return LoginResult.Failed(LoginStatus.RoleNotAllowed);
+                }
+
+                // The app cannot show anything until step 2 of registration
+                // (POST /api/Patients) has created the patient profile.
+                if (wanted == "Patient" && patientId == null)
+                {
+                    return LoginResult.Failed(LoginStatus.PatientProfileMissing);
+                }
+            }
+
+            var hospitalName = await _context.Hospitals
+                .Where(h => h.Id == user.HospitalId)
+                .Select(h => h.Name)
+                .FirstOrDefaultAsync();
+
 
             var claims = new List<Claim>
             {
@@ -136,9 +162,11 @@ namespace RAQEEB.Services.Auth
                 Expiration = expiration,
                 UserId = user.Id,
                 UserName = user.UserName!,
+                FullName = string.IsNullOrWhiteSpace(user.FullName) ? null : user.FullName,
                 Email = user.Email ?? string.Empty,
                 PhoneNumber = user.PhoneNumber,
                 HospitalId = user.HospitalId,
+                HospitalName = hospitalName,
                 Roles = roles.ToList(),
                 PatientId = patientId
             });

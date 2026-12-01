@@ -40,6 +40,29 @@ namespace RAQEEB.Controllers
                 );
             }
 
+            // Mobile app only (loginAs was sent).
+            if (result.Status == LoginStatus.RoleNotAllowed)
+            {
+                return StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    ApiResponse<LoginResponseDto>.FailureResponse(
+                        "ROLE_NOT_ALLOWED",
+                        $"This account cannot sign in as a {loginDto.LoginAs?.Trim()}."
+                    )
+                );
+            }
+
+            if (result.Status == LoginStatus.PatientProfileMissing)
+            {
+                return StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    ApiResponse<LoginResponseDto>.FailureResponse(
+                        "PATIENT_PROFILE_MISSING",
+                        "Your patient profile is not ready yet. Please contact your hospital."
+                    )
+                );
+            }
+
             if (result.Status != LoginStatus.Success)
             {
                 // Same ApiResponse shape as every other endpoint

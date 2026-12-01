@@ -1,5 +1,5 @@
 <#
-  RAQEEB backend - API tests for phases 1-3
+  RAQEEB backend - API tests (phases 1-3 + mobile app login)
   (update/create patient, unified patient contract, user account update).
 
   HOW TO RUN
@@ -193,7 +193,8 @@ $secure = Read-Host "Admin password for '$AdminUserName'" -AsSecureString
 $adminPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
 
 $admin = $null; $doctor = $null; $original = $null
-$testUser1 = $null; $testUser2 = $null
+$testUser1 = $null; $testUser2 = $null; $testUser3 = $null
+$ciAssignmentId = $null
 $pPath = "/api/Patients/$DemoPatientId"
 
 try {
@@ -408,19 +409,207 @@ try {
 
     $r = Invoke-Api GET "$pPath/medical-history" -Token $admin
     Add-Result "39" "Medical history unchanged" ($r.Status -eq 200) (Get-Short $r)
+
+    # ---------- Mobile app login (loginAs)
+    $r = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = "demo.patient"; password = $DemoPassword; loginAs = "Patient" })
+    $d = $r.Json.data
+    if ($r.Status -eq 401) {
+        Add-Result "41" "App login as Patient (demo.patient)" $false "could not log in as demo.patient (use -DemoPassword)" -Warn
+    }
+    else {
+        Add-Result "41" "App login as Patient: patientId + fullName + hospitalName" `
+            ($r.Status -eq 200 -and $d.patientId -eq $DemoPatientId -and $d.fullName -eq "Demo Patient" -and [bool]$d.hospitalName -and [bool]$d.token) `
+            (Get-Short $r)
+    }
+
+    $r = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = "demo.caregiver"; password = $DemoPassword; loginAs = "Caregiver" })
+    Add-Result "42" "App login as Caregiver (demo.caregiver)" ($r.Status -eq 200 -and [bool]$r.Json.data.token) (Get-Short $r)
+
+    $r = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = "demo.doctor"; password = $DemoPassword; loginAs = "Patient" })
+    Add-Result "43" "Doctor cannot sign in to the patient app" ($r.Status -eq 403 -and $r.Json.errorCode -eq "ROLE_NOT_ALLOWED") (Get-Short $r)
+
+    $u3Name = "test.patient3.$RunId"
+    $reg = Invoke-Api POST "/api/Auth/register" ([ordered]@{
+            userName = $u3Name; fullName = "Test Patient Three"; email = "$u3Name@raqeeb.demo"
+            phoneNumber = ""; password = $TestPassword; role = "Patient" }) $admin
+    $testUser3 = $reg.Json.data.userId
+    $r = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = $u3Name; password = $TestPassword; loginAs = "Patient" })
+    Add-Result "44" "Patient without a profile gets a clear message" `
+        ([bool]$testUser3 -and $r.Status -eq 403 -and $r.Json.errorCode -eq "PATIENT_PROFILE_MISSING") (Get-Short $r)
+
+    $r = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = "demo.doctor"; password = $DemoPassword; loginAs = "Doctor" })
+    Add-Result "45" "loginAs only accepts Patient or Caregiver" ($r.Status -eq 400 -and (Test-ErrorField $r "loginAs")) (Get-Short $r)
+
+    $r = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = $AdminUserName; password = $adminPassword })
+    Add-Result "46" "Dashboard login (no loginAs) still works + hospitalName" ($r.Status -eq 200 -and [bool]$r.Json.data.hospitalName) (Get-Short $r)
+
+    # ---------- Daily check-in symptom library (GET /api/Symptoms)
+    $r = Invoke-Api GET "/api/Symptoms"
+    Add-Result "47" "Symptoms need a login (no token = 401)" ($r.Status -eq 401) (Get-Short $r)
+
+    # Use the patient app token when possible (that is who calls it); otherwise the admin token.
+    $symToken = $admin
+    $pl = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = "demo.patient"; password = $DemoPassword; loginAs = "Patient" })
+    if ($pl.Status -eq 200 -and $pl.Json.data.token) { $symToken = $pl.Json.data.token }
+
+    $r = Invoke-Api GET "/api/Symptoms" -Token $symToken
+    $lib = $r.Json.data
+    $symptoms = @()
+    if ($lib) { $symptoms = @($lib.symptoms) }
+    $ok48 = ($r.Status -eq 200 -and $symptoms.Count -eq 5 -and [bool]$lib.version)
+    foreach ($s in $symptoms) {
+        $qs = @($s.questions)
+        $orders = @($qs | ForEach-Object { [int]$_.order })
+        $sortedOrders = @($orders | Sort-Object)
+        if ($qs.Count -ne 5 -or -not $s.code -or -not $s.nameEn -or -not $s.nameAr -or (($orders -join ",") -ne ($sortedOrders -join ","))) { $ok48 = $false }
+    }
+    Add-Result "48" "Symptoms: 5 symptoms x 5 questions, EN+AR, sorted by order" $ok48 (Get-Short $r)
+
+    $leaked = @('"gradeHint"', '"urgent"', '"ctcae"', '"relatedDrugs"', '"relatedProtocols"', '"role"') | Where-Object { ([string]$r.Raw).Contains($_) }
+    Add-Result "49" "Symptoms: no grading data sent to the app" ($r.Status -eq 200 -and @($leaked).Count -eq 0) ("found: " + (@($leaked) -join ", "))
+
+    $ok50 = ($r.Status -eq 200 -and $symptoms.Count -gt 0)
+    foreach ($s in $symptoms) {
+        foreach ($q in @($s.questions)) {
+            if (-not $q.textEn -or -not $q.textAr) { $ok50 = $false }
+            if ($q.type -eq "single_choice") {
+                if (@($q.options).Count -lt 2 -or (Test-Prop $q "min")) { $ok50 = $false }
+                foreach ($o in @($q.options)) { if (-not $o.value -or -not $o.labelEn -or -not $o.labelAr) { $ok50 = $false } }
+            }
+            elseif ($q.type -eq "number") {
+                if ((Test-Prop $q "options") -or $null -eq $q.min -or $null -eq $q.max) { $ok50 = $false }
+            }
+            else { $ok50 = $false }
+        }
+    }
+    Add-Result "50" "Symptoms: choice questions have options, number questions have min/max" $ok50 (Get-Short $r)
+
+    # ---------- Daily check-ins + alerts (Part 2)
+    # Uses the TEST patient from test 17 (not the demo patient), so the shared database stays clean.
+    $ciPatientId = $null
+    if ($newPatient) { $ciPatientId = $newPatient.id }
+    $ciPath = "/api/Patients/$ciPatientId/checkins"
+
+    $nauseaGrade1 = @(
+        [ordered]@{ questionId = "SYM-01-Q1"; value = "mild" },
+        [ordered]@{ questionId = "SYM-01-Q2"; value = "lt_1_day" },
+        [ordered]@{ questionId = "SYM-01-Q3"; value = "eat_normally" },
+        [ordered]@{ questionId = "SYM-01-Q4"; value = "normal" },
+        [ordered]@{ questionId = "SYM-01-Q5"; value = "no" })
+
+    $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @([ordered]@{ code = "nausea"; answers = $nauseaGrade1 }) })
+    Add-Result "51" "Check-in needs a login (no token = 401)" ($r.Status -eq 401) (Get-Short $r)
+
+    if ($doctor) {
+        $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @([ordered]@{ code = "nausea"; answers = $nauseaGrade1 }) }) $doctor
+        Add-Result "52" "Only Patient / Caregiver can send a check-in (doctor = 403)" ($r.Status -eq 403) (Get-Short $r)
+    }
+    else {
+        Add-Result "52" "Only Patient / Caregiver can send a check-in" $false "no doctor token (see test 28)" -Warn
+    }
+
+    # Log in to the patient app as the test patient (testUser1 stays active until clean-up).
+    $tl = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = $u1Name; password = $TestPassword; loginAs = "Patient" })
+    $tp = $tl.Json.data.token
+
+    $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @(
+                [ordered]@{ code = "headache"; answers = @([ordered]@{ questionId = "X"; value = "y" }) },
+                [ordered]@{ code = "nausea"; answers = @([ordered]@{ questionId = "SYM-01-Q1"; value = "terrible" }) }) }) $tp
+    Add-Result "53" "Wrong answers are rejected with one error per problem" `
+        ($r.Status -eq 400 -and $r.Json.errorCode -eq "INVALID_CHECKIN_ANSWERS" -and
+         (Test-ErrorField $r "symptoms[0].code") -and (Test-ErrorField $r "symptoms[1].answers[0].value") -and (Test-ErrorField $r "symptoms[1].answers")) `
+        (Get-Short $r)
+
+    $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @([ordered]@{ code = "nausea"; answers = $nauseaGrade1 }) }) $tp
+    $c = $r.Json.data
+    Add-Result "54" "Mild nausea: 201, grade 1, Low, no alert" `
+        ($r.Status -eq 201 -and $c.overallGrade -eq 1 -and $c.riskLevel -eq "Low" -and $null -eq $c.alert -and
+         -not $c.hasUrgent -and @($c.symptoms[0].answers).Count -eq 5 -and $r.Location -like "*/checkins/*") (Get-Short $r)
+
+    # Fatigue needing help with self-care = grade 3 -> High alert. Diarrhea count sent as a JSON number (5).
+    $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @(
+                [ordered]@{ code = "diarrhea"; answers = @(
+                        [ordered]@{ questionId = "SYM-03-Q1"; value = 5 },
+                        [ordered]@{ questionId = "SYM-03-Q2"; value = "1_3" },
+                        [ordered]@{ questionId = "SYM-03-Q3"; value = "no" },
+                        [ordered]@{ questionId = "SYM-03-Q4"; value = "no" },
+                        [ordered]@{ questionId = "SYM-03-Q5"; value = "yes" }) },
+                [ordered]@{ code = "fatigue"; answers = @(
+                        [ordered]@{ questionId = "SYM-04-Q1"; value = "severe" },
+                        [ordered]@{ questionId = "SYM-04-Q2"; value = "no" },
+                        [ordered]@{ questionId = "SYM-04-Q3"; value = "limited" },
+                        [ordered]@{ questionId = "SYM-04-Q4"; value = "yes" },
+                        [ordered]@{ questionId = "SYM-04-Q5"; value = "most" }) }) }) $tp
+    $c = $r.Json.data
+    $dia = @($c.symptoms) | Where-Object { $_.code -eq "diarrhea" } | Select-Object -First 1
+    Add-Result "55" "Grade 3 fatigue: High alert; number answer 5 accepted; most serious symptom first" `
+        ($r.Status -eq 201 -and $c.overallGrade -eq 3 -and $c.riskLevel -eq "High" -and $c.alert.severity -eq "High" -and
+         $c.symptoms[0].code -eq "fatigue" -and $dia.grade -eq 1 -and
+         (@($dia.answers) | Where-Object { $_.questionId -eq "SYM-03-Q1" }).answerLabelEn -eq "5 times") (Get-Short $r)
+
+    # Blood in vomit = urgent sign -> Urgent alert, even though the grade is only 1.
+    $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @(
+                [ordered]@{ code = "vomiting"; answers = @(
+                        [ordered]@{ questionId = "SYM-02-Q1"; value = "1_2" },
+                        [ordered]@{ questionId = "SYM-02-Q2"; value = "yes" },
+                        [ordered]@{ questionId = "SYM-02-Q3"; value = "helped" },
+                        [ordered]@{ questionId = "SYM-02-Q4"; value = "no" },
+                        [ordered]@{ questionId = "SYM-02-Q5"; value = "yes" }) }) }) $tp
+    $c = $r.Json.data
+    $urgentAlertId = $c.alert.alertId
+    Add-Result "56" "Urgent warning sign: Urgent alert even at grade 1" `
+        ($r.Status -eq 201 -and $c.hasUrgent -and $c.riskLevel -eq "Urgent" -and $c.overallGrade -eq 1 -and $c.alert.severity -eq "Urgent") (Get-Short $r)
+
+    $r = Invoke-Api GET $ciPath -Token $tp
+    $list = @($r.Json.data.checkIns)
+    Add-Result "57" "Patient sees own check-in history, newest first" `
+        ($r.Status -eq 200 -and $list.Count -eq 3 -and $list[0].riskLevel -eq "Urgent" -and $list[2].riskLevel -eq "Low") (Get-Short $r)
+
+    $r = Invoke-Api GET "/api/Alerts?patientId=$ciPatientId" -Token $admin
+    $al = @($r.Json.data.alerts)
+    Add-Result "58" "Admin sees the 2 open alerts, Urgent first, with patient + reason" `
+        ($r.Status -eq 200 -and $al.Count -eq 2 -and $al[0].severity -eq "Urgent" -and $al[1].severity -eq "High" -and
+         $al[0].patient.patientId -eq $ciPatientId -and $al[0].reason -like "*Vomiting*") (Get-Short $r)
+
+    $r = Invoke-Api GET "/api/Alerts" -Token $tp
+    Add-Result "59" "Patients cannot read the alerts list (403)" ($r.Status -eq 403) (Get-Short $r)
+
+    # Assign demo.doctor to the test patient for a moment, so the doctor can acknowledge.
+    $doctorUserId = ($users | Where-Object { $_.userName -eq "demo.doctor" } | Select-Object -First 1).id
+    if ($doctor -and $doctorUserId -and $urgentAlertId) {
+        $as = Invoke-Api POST "/api/PatientAssignments" ([ordered]@{ patientId = $ciPatientId; userId = $doctorUserId }) $admin
+        $ciAssignmentId = $as.Json.data.id
+        $r = Invoke-Api PATCH "/api/Alerts/$urgentAlertId/acknowledge" -Token $doctor
+        $again = Invoke-Api PATCH "/api/Alerts/$urgentAlertId/acknowledge" -Token $doctor
+        Add-Result "60" "Doctor acknowledges the alert (200), second time = 409" `
+            ($r.Status -eq 200 -and $r.Json.data.isAcknowledged -and [bool]$r.Json.data.acknowledgedByName -and
+             $again.Status -eq 409 -and $again.Json.errorCode -eq "ALERT_ALREADY_ACKNOWLEDGED") `
+            ("assign: HTTP $($as.Status) | 1st: HTTP $($r.Status) isAcknowledged=$($r.Json.data.isAcknowledged) acknowledgedByName='$($r.Json.data.acknowledgedByName)' acknowledgedAt=$($r.Json.data.acknowledgedAt) | 2nd: HTTP $($again.Status) errorCode=$($again.Json.errorCode) $($again.Json.message)")
+    }
+    else {
+        Add-Result "60" "Doctor acknowledges the alert" $false "no doctor token / doctor id / urgent alert" -Warn
+    }
 }
 catch {
     Add-Result "!!" "Run stopped" $false $_.Exception.Message
 }
 finally {
     # ---------- Clean-up (always runs)
+    if ($admin -and $ciAssignmentId) {
+        $null = Invoke-Api DELETE "/api/PatientAssignments/$ciAssignmentId" -Token $admin
+    }
     if ($admin -and $null -ne $original) {
         $r = Invoke-Api PUT $pPath (New-PatientBody $original) $admin
         Add-Result "15" "Restore the demo patient" ($r.Status -eq 200 -and (Test-SameProfile $r.Json.data $original)) (Get-Short $r)
     }
     if ($admin -and $testUser1) {
         $r = Invoke-Api PATCH "/api/Users/$testUser1/deactivate" -Token $admin
-        Add-Result "40" "Turn off the test accounts" ($r.Status -eq 204 -or $r.Status -eq 409) (Get-Short $r)
+        $ok = ($r.Status -eq 204 -or $r.Status -eq 409)
+        if ($testUser3) {
+            $r3 = Invoke-Api PATCH "/api/Users/$testUser3/deactivate" -Token $admin
+            $ok = $ok -and ($r3.Status -eq 204 -or $r3.Status -eq 409)
+        }
+        Add-Result "40" "Turn off the test accounts" $ok (Get-Short $r)
     }
     $adminPassword = $null
 }

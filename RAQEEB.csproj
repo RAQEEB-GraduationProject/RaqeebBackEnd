@@ -10,6 +10,31 @@
     <Compile Remove="Services\Auth.cs" />
   </ItemGroup>
 
+  <!-- Deployment: keep the React frontend and tooling files out of the build and publish output. -->
+  <ItemGroup>
+    <Compile Remove="RaqeebFrontEnd\**" />
+    <Content Remove="RaqeebFrontEnd\**" />
+    <None Remove="RaqeebFrontEnd\**" />
+    <Content Remove="package-lock.json" />
+    <None Remove="package-lock.json" />
+  </ItemGroup>
+
+  <!-- Deployment: never upload local secrets to the server. -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+    <Content Update="appsettings.Production.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <!-- Daily check-in symptom library: always copied with the app (read at startup). -->
+  <ItemGroup>
+    <Content Update="Data\SymptomLibrary\raqeeb_symptoms.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Deployment: ship the demo diagnostic PDFs so the demo patient's files open on the server. -->
+  <ItemGroup>
+    <None Include="App_Data\diagnostics\3f6c2b1a-0001-4d1e-8a00-000000000001\*.pdf" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.20" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="9.0.9" />

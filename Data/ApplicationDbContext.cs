@@ -34,6 +34,14 @@ namespace RAQEEB.Data
         public DbSet<PatientAppointment> PatientAppointments
         => Set<PatientAppointment>();
 
+        public DbSet<DailyCheckIn> DailyCheckIns => Set<DailyCheckIn>();
+
+        public DbSet<CheckInSymptom> CheckInSymptoms => Set<CheckInSymptom>();
+
+        public DbSet<CheckInAnswer> CheckInAnswers => Set<CheckInAnswer>();
+
+        public DbSet<PatientAlert> PatientAlerts => Set<PatientAlert>();
+
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
@@ -355,6 +363,137 @@ namespace RAQEEB.Data
                     a.AppointmentDate,
                     a.AppointmentTime
                 });
+            });
+
+            // ---------- Daily check-ins (patient mobile app) ----------
+
+            builder.Entity<DailyCheckIn>(entity =>
+            {
+                entity.HasKey(c => c.Id);
+
+                entity.Property(c => c.CheckInDate)
+                    .HasColumnType("date");
+
+                entity.Property(c => c.SubmittedAt)
+                    .HasDefaultValueSql("GETUTCDATE()");
+
+                entity.Property(c => c.RiskLevel)
+                    .IsRequired()
+                    .HasMaxLength(20);
+
+                entity.Property(c => c.LibraryVersion)
+                    .IsRequired()
+                    .HasMaxLength(20);
+
+                entity.HasOne(c => c.Patient)
+                    .WithMany()
+                    .HasForeignKey(c => c.PatientId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(c => c.SubmittedBy)
+                    .WithMany()
+                    .HasForeignKey(c => c.SubmittedByUserId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Symptoms belong to their check-in (saved and read together).
+                entity.HasMany(c => c.Symptoms)
+                    .WithOne(s => s.CheckIn)
+                    .HasForeignKey(s => s.CheckInId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasIndex(c => new { c.PatientId, c.CheckInDate });
+            });
+
+            builder.Entity<CheckInSymptom>(entity =>
+            {
+                entity.HasKey(s => s.Id);
+
+                entity.Property(s => s.SymptomCode)
+                    .IsRequired()
+                    .HasMaxLength(50);
+
+                entity.Property(s => s.SymptomNameEn)
+                    .IsRequired()
+                    .HasMaxLength(200);
+
+                entity.Property(s => s.SymptomNameAr)
+                    .IsRequired()
+                    .HasMaxLength(200);
+
+                entity.Property(s => s.RiskLevel)
+                    .IsRequired()
+                    .HasMaxLength(20);
+
+                // Answers belong to their symptom.
+                entity.HasMany(s => s.Answers)
+                    .WithOne(a => a.CheckInSymptom)
+                    .HasForeignKey(a => a.CheckInSymptomId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasIndex(s => s.SymptomCode);
+            });
+
+            builder.Entity<CheckInAnswer>(entity =>
+            {
+                entity.HasKey(a => a.Id);
+
+                entity.Property(a => a.QuestionId)
+                    .IsRequired()
+                    .HasMaxLength(50);
+
+                entity.Property(a => a.QuestionTextEn)
+                    .IsRequired()
+                    .HasMaxLength(500);
+
+                entity.Property(a => a.QuestionTextAr)
+                    .IsRequired()
+                    .HasMaxLength(500);
+
+                entity.Property(a => a.Value)
+                    .IsRequired()
+                    .HasMaxLength(100);
+
+                entity.Property(a => a.AnswerLabelEn)
+                    .IsRequired()
+                    .HasMaxLength(300);
+
+                entity.Property(a => a.AnswerLabelAr)
+                    .IsRequired()
+                    .HasMaxLength(300);
+            });
+
+            builder.Entity<PatientAlert>(entity =>
+            {
+                entity.HasKey(a => a.Id);
+
+                entity.Property(a => a.Severity)
+                    .HasConversion<string>()
+                    .HasMaxLength(20);
+
+                entity.Property(a => a.Reason)
+                    .IsRequired()
+                    .HasMaxLength(1000);
+
+                entity.Property(a => a.CreatedAt)
+                    .HasDefaultValueSql("GETUTCDATE()");
+
+                entity.HasOne(a => a.Patient)
+                    .WithMany()
+                    .HasForeignKey(a => a.PatientId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(a => a.CheckIn)
+                    .WithMany()
+                    .HasForeignKey(a => a.CheckInId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(a => a.AcknowledgedBy)
+                    .WithMany()
+                    .HasForeignKey(a => a.AcknowledgedByUserId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Dashboard: open alerts per patient, newest first.
+                entity.HasIndex(a => new { a.PatientId, a.AcknowledgedAt, a.CreatedAt });
             });
         }
     }
