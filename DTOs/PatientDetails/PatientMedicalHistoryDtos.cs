@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace RAQEEB.DTOs.PatientDetails
 {
@@ -43,6 +44,36 @@ namespace RAQEEB.DTOs.PatientDetails
         // Format: yyyy-MM-dd (e.g. 2025-02-01)
         public DateOnly? Date { get; set; }
 
+        [StringLength(1000)]
+        public string? Notes { get; set; }
+    }
+
+    // Body of: PUT /api/Patients/{patientId}/medical-history/{entryId}  (full replacement)
+    //
+    // Same rule as PUT /api/Patients/{id} and PUT /api/Users/{id}:
+    // every property MUST be in the body ([JsonRequired]).
+    //   missing property    -> 400 VALIDATION_ERROR (nothing is changed)
+    //   "date": null        -> clears the date on purpose
+    //   "notes": null / ""  -> clears the notes on purpose
+    //   "type" and "name"   -> cannot be cleared (required values)
+    public class UpdateMedicalHistoryEntryDto
+    {
+        [JsonRequired]
+        [Required]
+        [RegularExpression(@"^(?i)(Disease|Allergy|Surgery|FamilyHistory)$",
+            ErrorMessage = "Type must be one of: Disease, Allergy, Surgery, FamilyHistory.")]
+        public string Type { get; set; } = string.Empty;
+
+        [JsonRequired]
+        [Required]
+        [StringLength(200)]
+        public string Name { get; set; } = string.Empty;
+
+        // Format: yyyy-MM-dd (e.g. 2025-02-01)
+        [JsonRequired]
+        public DateOnly? Date { get; set; }
+
+        [JsonRequired]
         [StringLength(1000)]
         public string? Notes { get; set; }
     }

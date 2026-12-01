@@ -7,9 +7,10 @@ using RAQEEB.Services.Patients;
 
 namespace RAQEEB.Controllers
 {
-    // Read-only diagnostics (labs, imaging and their PDF reports).
-    // Access: Admin (own hospital), Doctor / Nurse / Caregiver (active assignment),
+    // Diagnostics (labs, imaging, manual creation, and their PDF reports).
+    // Read Access: Admin (own hospital), Doctor / Nurse / Caregiver (active assignment),
     // Patient (own profile) - enforced by IPatientAccessService.
+    // Create Access: Admin, Doctor, Nurse.
     [ApiController]
     [Route("api/Patients/{patientId:guid}/diagnostics")]
     [Authorize]
@@ -51,6 +52,63 @@ namespace RAQEEB.Controllers
             );
         }
 
+        // POST: api/Patients/{patientId}/diagnostics/labs
+        [HttpPost("labs")]
+        [Authorize(Roles = "Admin,Doctor,Nurse")]
+        [Consumes("multipart/form-data")]
+        [ProducesResponseType(typeof(ApiResponse<LabResultResponseDto>), StatusCodes.Status201Created)]
+        [ProducesResponseType(typeof(ApiResponse<LabResultResponseDto>), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(ApiResponse<LabResultResponseDto>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiResponse<LabResultResponseDto>), StatusCodes.Status409Conflict)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> CreateLabResult(
+            Guid patientId,
+            [FromForm] CreateLabResultDto dto)
+        {
+            var (status, result, errors) = await _diagnosticsService
+                .CreateLabResultAsync(patientId, dto);
+
+            if (status == CreateDiagnosticStatus.PatientNotFound)
+            {
+                return NotFound(
+                    ApiResponse<LabResultResponseDto>.FailureResponse(
+                        "PATIENT_NOT_FOUND",
+                        "Patient not found or you do not have access to this patient."
+                    )
+                );
+            }
+
+            if (status == CreateDiagnosticStatus.PatientInactive)
+            {
+                return Conflict(
+                    ApiResponse<LabResultResponseDto>.FailureResponse(
+                        "PATIENT_INACTIVE",
+                        "Cannot add a lab result to an inactive patient."
+                    )
+                );
+            }
+
+            if (status == CreateDiagnosticStatus.ValidationError)
+            {
+                return BadRequest(
+                    ApiResponse<LabResultResponseDto>.FailureResponse(
+                        "VALIDATION_ERROR",
+                        "One or more validation errors occurred.",
+                        errors
+                    )
+                );
+            }
+
+            return StatusCode(
+                StatusCodes.Status201Created,
+                ApiResponse<LabResultResponseDto>.SuccessResponse(
+                    result!,
+                    "Lab result created successfully."
+                )
+            );
+        }
+
         // GET: api/Patients/{patientId}/diagnostics/imaging
         [HttpGet("imaging")]
         [ProducesResponseType(typeof(ApiResponse<List<ImagingResponseDto>>), StatusCodes.Status200OK)]
@@ -79,6 +137,63 @@ namespace RAQEEB.Controllers
             );
         }
 
+        // POST: api/Patients/{patientId}/diagnostics/imaging
+        [HttpPost("imaging")]
+        [Authorize(Roles = "Admin,Doctor,Nurse")]
+        [Consumes("multipart/form-data")]
+        [ProducesResponseType(typeof(ApiResponse<ImagingResponseDto>), StatusCodes.Status201Created)]
+        [ProducesResponseType(typeof(ApiResponse<ImagingResponseDto>), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(ApiResponse<ImagingResponseDto>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiResponse<ImagingResponseDto>), StatusCodes.Status409Conflict)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> CreateImaging(
+            Guid patientId,
+            [FromForm] CreateImagingDto dto)
+        {
+            var (status, result, errors) = await _diagnosticsService
+                .CreateImagingAsync(patientId, dto);
+
+            if (status == CreateDiagnosticStatus.PatientNotFound)
+            {
+                return NotFound(
+                    ApiResponse<ImagingResponseDto>.FailureResponse(
+                        "PATIENT_NOT_FOUND",
+                        "Patient not found or you do not have access to this patient."
+                    )
+                );
+            }
+
+            if (status == CreateDiagnosticStatus.PatientInactive)
+            {
+                return Conflict(
+                    ApiResponse<ImagingResponseDto>.FailureResponse(
+                        "PATIENT_INACTIVE",
+                        "Cannot add an imaging record to an inactive patient."
+                    )
+                );
+            }
+
+            if (status == CreateDiagnosticStatus.ValidationError)
+            {
+                return BadRequest(
+                    ApiResponse<ImagingResponseDto>.FailureResponse(
+                        "VALIDATION_ERROR",
+                        "One or more validation errors occurred.",
+                        errors
+                    )
+                );
+            }
+
+            return StatusCode(
+                StatusCodes.Status201Created,
+                ApiResponse<ImagingResponseDto>.SuccessResponse(
+                    result!,
+                    "Imaging record created successfully."
+                )
+            );
+        }
+
         // GET: api/Patients/{patientId}/diagnostics/files/{fileId}
         // Returns the PDF inline (view in browser); add ?download=true to download it.
         [HttpGet("files/{fileId:guid}")]
@@ -88,7 +203,8 @@ namespace RAQEEB.Controllers
         public async Task<IActionResult> GetFile(
             Guid patientId,
             Guid fileId,
-            [FromQuery] bool download = false)
+            [FromQuery] bool download = false,
+            [FromQuery] string? field = null)
         {
             var (status, file) = await _diagnosticsService
                 .GetFileAsync(patientId, fileId);

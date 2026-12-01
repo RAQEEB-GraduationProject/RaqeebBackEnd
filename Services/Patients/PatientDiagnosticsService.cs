@@ -1,24 +1,41 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using RAQEEB.Data;
+using RAQEEB.DTOs.Common;
 using RAQEEB.DTOs.Diagnostics;
+using RAQEEB.Entities;
 using RAQEEB.Services.Diagnostics;
 
 namespace RAQEEB.Services.Patients
 {
     public class PatientDiagnosticsService : IPatientDiagnosticsService
     {
+        private const long DefaultMaxFileSizeBytes = 10 * 1024 * 1024; // 10 MB default
+        private static readonly byte[] PdfMagicBytes = "%PDF-"u8.ToArray();
+
         private readonly ApplicationDbContext _context;
         private readonly IPatientAccessService _patientAccess;
         private readonly IDiagnosticFileStorage _fileStorage;
+        private readonly long _maxFileSizeBytes;
 
         public PatientDiagnosticsService(
             ApplicationDbContext context,
             IPatientAccessService patientAccess,
-            IDiagnosticFileStorage fileStorage)
+            IDiagnosticFileStorage fileStorage,
+            IConfiguration configuration)
         {
             _context = context;
             _patientAccess = patientAccess;
             _fileStorage = fileStorage;
+
+            if (long.TryParse(configuration["DiagnosticsStorage:MaxFileSizeInBytes"], out var configuredMax) && configuredMax > 0)
+            {
+                _maxFileSizeBytes = configuredMax;
+            }
+            else
+            {
+                _maxFileSizeBytes = DefaultMaxFileSizeBytes;
+            }
         }
 
         public async Task<List<LabResultResponseDto>?> GetLabResultsAsync(
@@ -45,6 +62,7 @@ namespace RAQEEB.Services.Patients
                     Unit = l.Unit,
                     Flag = l.Flag,
                     RecordedAt = l.RecordedAt,
+                    DiagnosticFileId = l.DiagnosticFileId,
                     FileName = l.DiagnosticFile != null ? l.DiagnosticFile.FileName : null,
                     ContentType = l.DiagnosticFile != null ? l.DiagnosticFile.ContentType : null,
                     FileUrl = l.DiagnosticFileId != null
@@ -76,6 +94,7 @@ namespace RAQEEB.Services.Patients
                     StudyName = i.StudyName,
                     StudyDate = i.StudyDate,
                     Finding = i.Finding,
+                    DiagnosticFileId = i.DiagnosticFileId,
                     FileName = i.DiagnosticFile != null ? i.DiagnosticFile.FileName : null,
                     ContentType = i.DiagnosticFile != null ? i.DiagnosticFile.ContentType : null,
                     FileUrl = i.DiagnosticFileId != null
@@ -139,6 +158,262 @@ namespace RAQEEB.Services.Patients
                 });
         }
 
+        public async Task<(CreateDiagnosticStatus Status, LabResultResponseDto? Result, List<ApiError>? Errors)>
+            CreateLabResultAsync(Guid patientId, CreateLabResultDto dto)
+        {
+            // 1. Verify patient exists and caller has access
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return (CreateDiagnosticStatus.PatientNotFound, null, null);
+            }
+
+            if (!patient.IsActive)
+            {
+                return (CreateDiagnosticStatus.PatientInactive, null, null);
+            }
+
+            // 2. Validate input fields
+            var errors = new List<ApiError>();
+
+            if (string.IsNullOrWhiteSpace(dto.TestName))
+            {
+                errors.Add(new ApiError { Field = "TestName", Message = "TestName is required." });
+            }
+            else if (dto.TestName.Trim().Length > 200)
+            {
+                errors.Add(new ApiError { Field = "TestName", Message = "TestName must not exceed 200 characters." });
+            }
+
+            if (dto.RecordedAt == null || dto.RecordedAt == default(DateTime))
+            {
+                errors.Add(new ApiError { Field = "RecordedAt", Message = "RecordedAt is required." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.ResultValue) && dto.ResultValue.Trim().Length > 50)
+            {
+                errors.Add(new ApiError { Field = "ResultValue", Message = "ResultValue must not exceed 50 characters." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Unit) && dto.Unit.Trim().Length > 50)
+            {
+                errors.Add(new ApiError { Field = "Unit", Message = "Unit must not exceed 50 characters." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Flag) && dto.Flag.Trim().Length > 20)
+            {
+                errors.Add(new ApiError { Field = "Flag", Message = "Flag must not exceed 20 characters." });
+            }
+
+            // 3. Validate PDF file
+            var fileValidation = await ValidatePdfFileAsync(dto.File);
+            if (fileValidation.Error != null)
+            {
+                errors.Add(fileValidation.Error);
+            }
+
+            if (errors.Count > 0)
+            {
+                return (CreateDiagnosticStatus.ValidationError, null, errors);
+            }
+
+            var fileBytes = fileValidation.Content!;
+            var fileId = Guid.NewGuid();
+            var originalFileName = Path.GetFileName(dto.File!.FileName);
+            if (string.IsNullOrWhiteSpace(originalFileName) || !originalFileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                originalFileName = $"{Slug(dto.TestName)}_{DateTime.UtcNow:yyyy-MM-dd}.pdf";
+            }
+
+            var storedFileName = $"{patientId}/{fileId}.pdf";
+
+            var diagnosticFile = new DiagnosticFile
+            {
+                Id = fileId,
+                PatientId = patientId,
+                FileName = originalFileName,
+                ContentType = "application/pdf",
+                StoredFileName = storedFileName,
+                FileSizeBytes = fileBytes.Length,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var labResult = new LabResult
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                TestName = dto.TestName.Trim(),
+                ResultValue = Clean(dto.ResultValue),
+                Unit = Clean(dto.Unit),
+                Flag = Clean(dto.Flag),
+                RecordedAt = dto.RecordedAt!.Value,
+                DiagnosticFileId = diagnosticFile.Id,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                _context.DiagnosticFiles.Add(diagnosticFile);
+                _context.LabResults.Add(labResult);
+                await _context.SaveChangesAsync();
+
+                // Save physical file
+                await _fileStorage.SaveAsync(storedFileName, fileBytes);
+
+                await transaction.CommitAsync();
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                TryDeletePhysicalFile(storedFileName);
+                throw;
+            }
+
+            var responseDto = new LabResultResponseDto
+            {
+                LabResultId = labResult.Id,
+                PatientId = labResult.PatientId,
+                TestName = labResult.TestName,
+                ResultValue = labResult.ResultValue,
+                Unit = labResult.Unit,
+                Flag = labResult.Flag,
+                RecordedAt = labResult.RecordedAt,
+                DiagnosticFileId = diagnosticFile.Id,
+                FileName = diagnosticFile.FileName,
+                ContentType = diagnosticFile.ContentType,
+                FileUrl = BuildFileUrl(patientId, diagnosticFile.Id)
+            };
+
+            return (CreateDiagnosticStatus.Created, responseDto, null);
+        }
+
+        public async Task<(CreateDiagnosticStatus Status, ImagingResponseDto? Result, List<ApiError>? Errors)>
+            CreateImagingAsync(Guid patientId, CreateImagingDto dto)
+        {
+            // 1. Verify patient exists and caller has access
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return (CreateDiagnosticStatus.PatientNotFound, null, null);
+            }
+
+            if (!patient.IsActive)
+            {
+                return (CreateDiagnosticStatus.PatientInactive, null, null);
+            }
+
+            // 2. Validate input fields
+            var errors = new List<ApiError>();
+
+            if (string.IsNullOrWhiteSpace(dto.StudyName))
+            {
+                errors.Add(new ApiError { Field = "StudyName", Message = "StudyName is required." });
+            }
+            else if (dto.StudyName.Trim().Length > 200)
+            {
+                errors.Add(new ApiError { Field = "StudyName", Message = "StudyName must not exceed 200 characters." });
+            }
+
+            if (dto.StudyDate == null || dto.StudyDate == default(DateTime))
+            {
+                errors.Add(new ApiError { Field = "StudyDate", Message = "StudyDate is required." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Finding) && dto.Finding.Trim().Length > 2000)
+            {
+                errors.Add(new ApiError { Field = "Finding", Message = "Finding must not exceed 2000 characters." });
+            }
+
+            // 3. Validate PDF file
+            var fileValidation = await ValidatePdfFileAsync(dto.File);
+            if (fileValidation.Error != null)
+            {
+                errors.Add(fileValidation.Error);
+            }
+
+            if (errors.Count > 0)
+            {
+                return (CreateDiagnosticStatus.ValidationError, null, errors);
+            }
+
+            var fileBytes = fileValidation.Content!;
+            var fileId = Guid.NewGuid();
+            var originalFileName = Path.GetFileName(dto.File!.FileName);
+            if (string.IsNullOrWhiteSpace(originalFileName) || !originalFileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                originalFileName = $"{Slug(dto.StudyName)}_{DateTime.UtcNow:yyyy-MM-dd}.pdf";
+            }
+
+            var storedFileName = $"{patientId}/{fileId}.pdf";
+
+            var diagnosticFile = new DiagnosticFile
+            {
+                Id = fileId,
+                PatientId = patientId,
+                FileName = originalFileName,
+                ContentType = "application/pdf",
+                StoredFileName = storedFileName,
+                FileSizeBytes = fileBytes.Length,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var imaging = new Imaging
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                StudyName = dto.StudyName.Trim(),
+                StudyDate = dto.StudyDate!.Value,
+                Finding = Clean(dto.Finding),
+                DiagnosticFileId = diagnosticFile.Id,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                _context.DiagnosticFiles.Add(diagnosticFile);
+                _context.ImagingRecords.Add(imaging);
+                await _context.SaveChangesAsync();
+
+                // Save physical file
+                await _fileStorage.SaveAsync(storedFileName, fileBytes);
+
+                await transaction.CommitAsync();
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                TryDeletePhysicalFile(storedFileName);
+                throw;
+            }
+
+            var responseDto = new ImagingResponseDto
+            {
+                ImagingId = imaging.Id,
+                PatientId = imaging.PatientId,
+                StudyName = imaging.StudyName,
+                StudyDate = imaging.StudyDate,
+                Finding = imaging.Finding,
+                DiagnosticFileId = diagnosticFile.Id,
+                FileName = diagnosticFile.FileName,
+                ContentType = diagnosticFile.ContentType,
+                FileUrl = BuildFileUrl(patientId, diagnosticFile.Id)
+            };
+
+            return (CreateDiagnosticStatus.Created, responseDto, null);
+        }
+
         public static string BuildFileUrl(Guid patientId, Guid fileId)
         {
             return $"/api/Patients/{patientId}/diagnostics/files/{fileId}";
@@ -148,6 +423,77 @@ namespace RAQEEB.Services.Patients
         {
             return _patientAccess.GetAccessiblePatients()
                 .AnyAsync(p => p.Id == patientId);
+        }
+
+        private async Task<(ApiError? Error, byte[]? Content)> ValidatePdfFileAsync(Microsoft.AspNetCore.Http.IFormFile? file)
+        {
+            if (file == null || file.Length == 0)
+            {
+                return (new ApiError { Field = "File", Message = "A PDF file is required." }, null);
+            }
+
+            if (file.Length > _maxFileSizeBytes)
+            {
+                var maxMb = _maxFileSizeBytes / (1024 * 1024);
+                return (new ApiError { Field = "File", Message = $"File size exceeds the allowed limit of {maxMb} MB." }, null);
+            }
+
+            var extension = Path.GetExtension(file.FileName);
+            if (string.IsNullOrWhiteSpace(extension) || !string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                return (new ApiError { Field = "File", Message = "Only PDF documents (.pdf) are allowed." }, null);
+            }
+
+            byte[] bytes;
+            using (var ms = new MemoryStream())
+            {
+                await file.CopyToAsync(ms);
+                bytes = ms.ToArray();
+            }
+
+            if (bytes.Length < 5)
+            {
+                return (new ApiError { Field = "File", Message = "The file content is not a valid PDF document." }, null);
+            }
+
+            // PDF files start with %PDF- (or %PDF- within the first 1024 bytes)
+            var headerSpan = bytes.AsSpan(0, Math.Min(bytes.Length, 1024));
+            var hasPdfHeader = headerSpan.IndexOf(PdfMagicBytes) >= 0;
+
+            if (!hasPdfHeader)
+            {
+                return (new ApiError { Field = "File", Message = "The file content is not a valid PDF document." }, null);
+            }
+
+            return (null, bytes);
+        }
+
+        private void TryDeletePhysicalFile(string storedFileName)
+        {
+            try
+            {
+                var fullPath = _fileStorage.GetFullPath(storedFileName);
+                if (fullPath != null && File.Exists(fullPath))
+                {
+                    File.Delete(fullPath);
+                }
+            }
+            catch
+            {
+                // Suppress file delete failure during rollback
+            }
+        }
+
+        private static string? Clean(string? value)
+        {
+            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+
+        private static string Slug(string name)
+        {
+            var invalidChars = Path.GetInvalidFileNameChars();
+            var cleaned = string.Join("_", name.Split(invalidChars, StringSplitOptions.RemoveEmptyEntries));
+            return cleaned.ToLowerInvariant().Replace(' ', '_');
         }
     }
 }

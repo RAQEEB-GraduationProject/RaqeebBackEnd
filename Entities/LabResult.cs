@@ -14,7 +14,7 @@ namespace RAQEEB.Entities
         // e.g. "Hemoglobin", "13.5", "g/dL", "Normal" / "High" / "Low"
         public string TestName { get; set; } = string.Empty;
 
-        public string ResultValue { get; set; } = string.Empty;
+        public string? ResultValue { get; set; }
 
         public string? Unit { get; set; }
 

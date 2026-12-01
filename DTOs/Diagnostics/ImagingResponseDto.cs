@@ -13,6 +13,11 @@ namespace RAQEEB.DTOs.Diagnostics
 
         public string? Finding { get; set; }
 
+        // Identifier of attached PDF report
+        public Guid? DiagnosticFileId { get; set; }
+
+        public Guid? FileId => DiagnosticFileId;
+
         public string? FileName { get; set; }
 
         public string? ContentType { get; set; }
