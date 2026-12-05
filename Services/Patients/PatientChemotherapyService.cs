@@ -139,6 +139,40 @@ namespace RAQEEB.Services.Patients
             return (ModifyChemotherapyStatus.Success, ToResponse(record));
         }
 
+        public async Task<ModifyChemotherapyStatus> DeleteAsync(Guid patientId, Guid id)
+        {
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return ModifyChemotherapyStatus.PatientNotFound;
+            }
+
+            if (!patient.IsActive)
+            {
+                return ModifyChemotherapyStatus.PatientInactive;
+            }
+
+            var record = await _context.PatientChemotherapies
+                .FirstOrDefaultAsync(c =>
+                    c.Id == id &&
+                    c.PatientId == patient.Id &&
+                    c.IsActive);
+
+            if (record == null)
+            {
+                return ModifyChemotherapyStatus.RecordNotFound;
+            }
+
+            record.IsActive = false;
+            await _context.SaveChangesAsync();
+
+            return ModifyChemotherapyStatus.Success;
+        }
+
         private static string NormalizeStatus(string status)
         {
             return status.Trim().ToLowerInvariant() switch

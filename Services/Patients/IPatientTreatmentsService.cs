@@ -28,5 +28,7 @@ namespace RAQEEB.Services.Patients
 
         Task<(ModifyTreatmentStatus Status, TreatmentResponseDto? Record)>
             UpdateAsync(Guid patientId, Guid id, UpdateTreatmentDto dto);
+
+        Task<ModifyTreatmentStatus> DeleteAsync(Guid patientId, Guid id);
     }
 }

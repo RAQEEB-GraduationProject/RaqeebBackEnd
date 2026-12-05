@@ -28,5 +28,7 @@ namespace RAQEEB.Services.Patients
 
         Task<(ModifyChemotherapyStatus Status, ChemotherapyResponseDto? Record)>
             UpdateAsync(Guid patientId, Guid id, UpdateChemotherapyDto dto);
+
+        Task<ModifyChemotherapyStatus> DeleteAsync(Guid patientId, Guid id);
     }
 }
