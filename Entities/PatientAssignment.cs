@@ -22,5 +22,17 @@
         public DateTime AssignedAt { get; set; } = DateTime.UtcNow;
 
         public bool IsActive { get; set; } = true;
+
+
+
+        // ---------- Caregiver only (null / false for Doctor and Nurse) ----------
+
+        // How the caregiver is related to the patient: Spouse, Son, Daughter, Mother, Father,
+        // Sibling, Relative, Friend, Other (see Common/CaregiverRelationships).
+        public string? Relationship { get; set; }
+
+        // The main caregiver of the patient (shown first; at most ONE active per patient).
+        // A patient can have several caregivers, and a caregiver can have several patients.
+        public bool IsPrimaryCaregiver { get; set; }
     }
 }

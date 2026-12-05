@@ -58,11 +58,28 @@ namespace RAQEEB.Services.CheckIns
                 return (SubmitCheckInStatus.InvalidAnswers, null, evaluation.Errors);
             }
 
-            // 4. Build the check-in with its symptoms and answers.
+            // 4. Who is sending: the patient, or a caregiver acting for the patient (supervisor).
+            //    A caregiver's check-in is saved on the PATIENT exactly like the patient's own;
+            //    the role + relationship are kept so everyone can see it was reported by the caregiver.
+            var role = _currentUser.Role;
+            string? relationship = null;
+
+            if (role == "Caregiver")
+            {
+                relationship = await _context.PatientAssignments
+                    .AsNoTracking()
+                    .Where(a => a.PatientId == patient.Id && a.UserId == userId && a.IsActive)
+                    .Select(a => a.Relationship)
+                    .FirstOrDefaultAsync();
+            }
+
+            // 5. Build the check-in with its symptoms and answers.
             var checkIn = new DailyCheckIn
             {
                 PatientId = patient.Id,
                 SubmittedByUserId = userId,
+                SubmittedByRole = role,
+                SubmittedByRelationship = relationship,
                 CheckInDate = CairoClock.Today,
                 SubmittedAt = DateTime.UtcNow,
                 OverallGrade = evaluation.OverallGrade,
@@ -98,7 +115,7 @@ namespace RAQEEB.Services.CheckIns
 
             _context.DailyCheckIns.Add(checkIn);
 
-            // 5. Alert for the care team (Urgent answer, or grade 3).
+            // 6. Alert for the care team (Urgent answer, or grade 3).
             PatientAlert? alert = null;
 
             if (evaluation.AlertSeverity != null)
@@ -118,7 +135,7 @@ namespace RAQEEB.Services.CheckIns
             // One SaveChanges = one transaction: the check-in and its alert are saved together or not at all.
             await _context.SaveChangesAsync();
 
-            // 6. Return the result.
+            // 7. Return the result.
             var submitter = await _context.Users
                 .AsNoTracking()
                 .Where(u => u.Id == userId)
@@ -134,7 +151,10 @@ namespace RAQEEB.Services.CheckIns
                 SubmittedBy = new CheckInSubmitterDto
                 {
                     UserId = userId,
-                    Name = GetDisplayName(submitter?.FullName, submitter?.UserName)
+                    Name = GetDisplayName(submitter?.FullName, submitter?.UserName),
+                    Role = role,
+                    Relationship = relationship,
+                    OnBehalfOfPatient = role == "Caregiver"
                 },
                 OverallGrade = checkIn.OverallGrade,
                 RiskLevel = checkIn.RiskLevel,
@@ -202,6 +222,7 @@ namespace RAQEEB.Services.CheckIns
                 .Include(c => c.Symptoms)
                     .ThenInclude(s => s.Answers)
                 .Include(c => c.SubmittedBy)
+                .Include(c => c.Patient)
                 .OrderByDescending(c => c.SubmittedAt)
                 .ToListAsync();
 
@@ -228,11 +249,7 @@ namespace RAQEEB.Services.CheckIns
                         PatientId = c.PatientId,
                         CheckInDate = c.CheckInDate,
                         SubmittedAt = DateTime.SpecifyKind(c.SubmittedAt, DateTimeKind.Utc),
-                        SubmittedBy = new CheckInSubmitterDto
-                        {
-                            UserId = c.SubmittedByUserId,
-                            Name = GetDisplayName(c.SubmittedBy?.FullName, c.SubmittedBy?.UserName)
-                        },
+                        SubmittedBy = ToSubmitter(c),
                         OverallGrade = c.OverallGrade,
                         RiskLevel = c.RiskLevel,
                         HasUrgent = c.HasUrgent,
@@ -286,6 +303,22 @@ namespace RAQEEB.Services.CheckIns
                         IsUrgent = a.IsUrgent
                     })
                     .ToList()
+            };
+        }
+
+        // Older check-ins (before roles were saved): the patient's own account → "Patient".
+        private static CheckInSubmitterDto ToSubmitter(DailyCheckIn c)
+        {
+            var role = c.SubmittedByRole
+                ?? (c.Patient != null && c.SubmittedByUserId == c.Patient.UserId ? "Patient" : null);
+
+            return new CheckInSubmitterDto
+            {
+                UserId = c.SubmittedByUserId,
+                Name = GetDisplayName(c.SubmittedBy?.FullName, c.SubmittedBy?.UserName),
+                Role = role,
+                Relationship = c.SubmittedByRelationship,
+                OnBehalfOfPatient = role == "Caregiver"
             };
         }
 

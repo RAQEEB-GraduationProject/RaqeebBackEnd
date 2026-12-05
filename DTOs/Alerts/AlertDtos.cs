@@ -33,6 +33,15 @@
         public DateTime? AcknowledgedAt { get; set; }
 
         public string? AcknowledgedByName { get; set; }
+
+        // Who sent the check-in that caused the alert: the patient, or a caregiver on the patient's behalf.
+        public string? ReportedByName { get; set; }
+
+        // "Patient" or "Caregiver"
+        public string? ReportedByRole { get; set; }
+
+        // Caregiver's relationship to the patient (e.g. "Daughter")
+        public string? ReportedByRelationship { get; set; }
     }
 
     public class AlertPatientDto

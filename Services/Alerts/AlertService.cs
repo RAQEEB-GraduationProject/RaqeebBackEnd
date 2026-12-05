@@ -130,7 +130,17 @@ namespace RAQEEB.Services.Alerts
                     ? null
                     : (a.AcknowledgedBy.FullName != null && a.AcknowledgedBy.FullName != ""
                         ? a.AcknowledgedBy.FullName
-                        : a.AcknowledgedBy.UserName)
+                        : a.AcknowledgedBy.UserName),
+                ReportedByName = a.CheckIn == null
+                    ? null
+                    : (a.CheckIn.SubmittedBy.FullName != null && a.CheckIn.SubmittedBy.FullName != ""
+                        ? a.CheckIn.SubmittedBy.FullName
+                        : a.CheckIn.SubmittedBy.UserName),
+                ReportedByRole = a.CheckIn == null
+                    ? null
+                    : (a.CheckIn.SubmittedByRole
+                        ?? (a.CheckIn.SubmittedByUserId == a.Patient.UserId ? "Patient" : null)),
+                ReportedByRelationship = a.CheckIn == null ? null : a.CheckIn.SubmittedByRelationship
             });
         }
 

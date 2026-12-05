@@ -42,6 +42,8 @@ namespace RAQEEB.Data
 
         public DbSet<PatientAlert> PatientAlerts => Set<PatientAlert>();
 
+        public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
         public DbSet<PatientChemotherapy> PatientChemotherapies => Set<PatientChemotherapy>();
 
         public DbSet<PatientTreatment> PatientTreatments => Set<PatientTreatment>();
@@ -170,6 +172,19 @@ namespace RAQEEB.Data
                 })
                 .IsUnique()
                 .HasFilter("[IsActive] = 1");
+
+                // Caregiver fields.
+                entity.Property(a => a.Relationship)
+                    .HasMaxLength(30);
+
+                entity.Property(a => a.IsPrimaryCaregiver)
+                    .HasDefaultValue(false);
+
+                // At most ONE active primary caregiver per patient (guaranteed by the database).
+                entity.HasIndex(a => a.PatientId)
+                    .IsUnique()
+                    .HasFilter("[IsActive] = 1 AND [IsPrimaryCaregiver] = 1")
+                    .HasDatabaseName("IX_PatientAssignments_OnePrimaryCaregiver");
             });
 
             builder.Entity<PatientMedicalHistoryEntry>(entity =>
@@ -384,6 +399,12 @@ namespace RAQEEB.Data
                     .IsRequired()
                     .HasMaxLength(20);
 
+                entity.Property(c => c.SubmittedByRole)
+                    .HasMaxLength(20);
+
+                entity.Property(c => c.SubmittedByRelationship)
+                    .HasMaxLength(30);
+
                 entity.Property(c => c.LibraryVersion)
                     .IsRequired()
                     .HasMaxLength(20);
@@ -463,6 +484,51 @@ namespace RAQEEB.Data
                 entity.Property(a => a.AnswerLabelAr)
                     .IsRequired()
                     .HasMaxLength(300);
+            });
+
+            // ---------- Audit log (written by AuditActionFilter, read by the Admin) ----------
+
+            builder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(a => a.Id);
+
+                entity.Property(a => a.CreatedAt)
+                    .HasDefaultValueSql("GETUTCDATE()");
+
+                entity.Property(a => a.UserId).HasMaxLength(450);
+                entity.Property(a => a.UserName).HasMaxLength(256);
+                entity.Property(a => a.FullName).HasMaxLength(200);
+                entity.Property(a => a.Role).HasMaxLength(50);
+
+                entity.Property(a => a.Action)
+                    .IsRequired()
+                    .HasMaxLength(100);
+
+                entity.Property(a => a.Description)
+                    .IsRequired()
+                    .HasMaxLength(300);
+
+                entity.Property(a => a.EntityType).HasMaxLength(100);
+                entity.Property(a => a.EntityId).HasMaxLength(100);
+                entity.Property(a => a.Details).HasMaxLength(500);
+
+                entity.Property(a => a.HttpMethod)
+                    .IsRequired()
+                    .HasMaxLength(10);
+
+                entity.Property(a => a.Path)
+                    .IsRequired()
+                    .HasMaxLength(300);
+
+                entity.Property(a => a.IpAddress).HasMaxLength(64);
+                entity.Property(a => a.UserAgent).HasMaxLength(300);
+
+                // No foreign keys on purpose: the log must keep every entry even if a user,
+                // patient or record changes, and must never block deleting / changing them.
+                entity.HasIndex(a => new { a.HospitalId, a.CreatedAt });
+                entity.HasIndex(a => a.UserId);
+                entity.HasIndex(a => a.PatientId);
+                entity.HasIndex(a => a.Action);
             });
 
             builder.Entity<PatientAlert>(entity =>
