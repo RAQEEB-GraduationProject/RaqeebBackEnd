@@ -419,6 +419,352 @@ namespace RAQEEB.Services.Patients
             return $"/api/Patients/{patientId}/diagnostics/files/{fileId}";
         }
 
+        public async Task<(ModifyDiagnosticStatus Status, LabResultResponseDto? Result, List<ApiError>? Errors)>
+            UpdateLabResultAsync(Guid patientId, Guid id, UpdateLabResultDto dto)
+        {
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return (ModifyDiagnosticStatus.PatientNotFound, null, null);
+            }
+
+            if (!patient.IsActive)
+            {
+                return (ModifyDiagnosticStatus.PatientInactive, null, null);
+            }
+
+            var labResult = await _context.LabResults
+                .Include(l => l.DiagnosticFile)
+                .FirstOrDefaultAsync(l => l.Id == id && l.PatientId == patientId && l.IsActive);
+
+            if (labResult == null)
+            {
+                return (ModifyDiagnosticStatus.RecordNotFound, null, null);
+            }
+
+            var errors = new List<ApiError>();
+
+            if (string.IsNullOrWhiteSpace(dto.TestName))
+            {
+                errors.Add(new ApiError { Field = "TestName", Message = "TestName is required." });
+            }
+            else if (dto.TestName.Trim().Length > 200)
+            {
+                errors.Add(new ApiError { Field = "TestName", Message = "TestName must not exceed 200 characters." });
+            }
+
+            if (dto.RecordedAt == null || dto.RecordedAt == default(DateTime))
+            {
+                errors.Add(new ApiError { Field = "RecordedAt", Message = "RecordedAt is required." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.ResultValue) && dto.ResultValue.Trim().Length > 50)
+            {
+                errors.Add(new ApiError { Field = "ResultValue", Message = "ResultValue must not exceed 50 characters." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Unit) && dto.Unit.Trim().Length > 50)
+            {
+                errors.Add(new ApiError { Field = "Unit", Message = "Unit must not exceed 50 characters." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Flag) && dto.Flag.Trim().Length > 20)
+            {
+                errors.Add(new ApiError { Field = "Flag", Message = "Flag must not exceed 20 characters." });
+            }
+
+            byte[]? newFileBytes = null;
+            if (dto.File != null)
+            {
+                var fileValidation = await ValidatePdfFileAsync(dto.File);
+                if (fileValidation.Error != null)
+                {
+                    errors.Add(fileValidation.Error);
+                }
+                else
+                {
+                    newFileBytes = fileValidation.Content;
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                return (ModifyDiagnosticStatus.ValidationError, null, errors);
+            }
+
+            labResult.TestName = dto.TestName.Trim();
+            labResult.ResultValue = Clean(dto.ResultValue);
+            labResult.Unit = Clean(dto.Unit);
+            labResult.Flag = Clean(dto.Flag);
+            labResult.RecordedAt = dto.RecordedAt!.Value;
+
+            DiagnosticFile? activeFile = labResult.DiagnosticFile;
+
+            if (newFileBytes != null && dto.File != null)
+            {
+                var fileId = Guid.NewGuid();
+                var originalFileName = Path.GetFileName(dto.File.FileName);
+                if (string.IsNullOrWhiteSpace(originalFileName) || !originalFileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    originalFileName = $"{Slug(dto.TestName)}_{DateTime.UtcNow:yyyy-MM-dd}.pdf";
+                }
+
+                var storedFileName = $"{patientId}/{fileId}.pdf";
+
+                var newDiagnosticFile = new DiagnosticFile
+                {
+                    Id = fileId,
+                    PatientId = patientId,
+                    FileName = originalFileName,
+                    ContentType = "application/pdf",
+                    StoredFileName = storedFileName,
+                    FileSizeBytes = newFileBytes.Length,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                try
+                {
+                    _context.DiagnosticFiles.Add(newDiagnosticFile);
+                    labResult.DiagnosticFileId = newDiagnosticFile.Id;
+                    await _context.SaveChangesAsync();
+
+                    await _fileStorage.SaveAsync(storedFileName, newFileBytes);
+                    await transaction.CommitAsync();
+                }
+                catch
+                {
+                    await transaction.RollbackAsync();
+                    TryDeletePhysicalFile(storedFileName);
+                    throw;
+                }
+
+                activeFile = newDiagnosticFile;
+            }
+            else
+            {
+                await _context.SaveChangesAsync();
+            }
+
+            var responseDto = new LabResultResponseDto
+            {
+                LabResultId = labResult.Id,
+                PatientId = labResult.PatientId,
+                TestName = labResult.TestName,
+                ResultValue = labResult.ResultValue,
+                Unit = labResult.Unit,
+                Flag = labResult.Flag,
+                RecordedAt = labResult.RecordedAt,
+                DiagnosticFileId = activeFile?.Id,
+                FileName = activeFile?.FileName,
+                ContentType = activeFile?.ContentType,
+                FileUrl = activeFile != null ? BuildFileUrl(patientId, activeFile.Id) : null
+            };
+
+            return (ModifyDiagnosticStatus.Success, responseDto, null);
+        }
+
+        public async Task<(ModifyDiagnosticStatus Status, ImagingResponseDto? Result, List<ApiError>? Errors)>
+            UpdateImagingAsync(Guid patientId, Guid id, UpdateImagingDto dto)
+        {
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return (ModifyDiagnosticStatus.PatientNotFound, null, null);
+            }
+
+            if (!patient.IsActive)
+            {
+                return (ModifyDiagnosticStatus.PatientInactive, null, null);
+            }
+
+            var imaging = await _context.ImagingRecords
+                .Include(i => i.DiagnosticFile)
+                .FirstOrDefaultAsync(i => i.Id == id && i.PatientId == patientId && i.IsActive);
+
+            if (imaging == null)
+            {
+                return (ModifyDiagnosticStatus.RecordNotFound, null, null);
+            }
+
+            var errors = new List<ApiError>();
+
+            if (string.IsNullOrWhiteSpace(dto.StudyName))
+            {
+                errors.Add(new ApiError { Field = "StudyName", Message = "StudyName is required." });
+            }
+            else if (dto.StudyName.Trim().Length > 200)
+            {
+                errors.Add(new ApiError { Field = "StudyName", Message = "StudyName must not exceed 200 characters." });
+            }
+
+            if (dto.StudyDate == null || dto.StudyDate == default(DateTime))
+            {
+                errors.Add(new ApiError { Field = "StudyDate", Message = "StudyDate is required." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Finding) && dto.Finding.Trim().Length > 2000)
+            {
+                errors.Add(new ApiError { Field = "Finding", Message = "Finding must not exceed 2000 characters." });
+            }
+
+            byte[]? newFileBytes = null;
+            if (dto.File != null)
+            {
+                var fileValidation = await ValidatePdfFileAsync(dto.File);
+                if (fileValidation.Error != null)
+                {
+                    errors.Add(fileValidation.Error);
+                }
+                else
+                {
+                    newFileBytes = fileValidation.Content;
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                return (ModifyDiagnosticStatus.ValidationError, null, errors);
+            }
+
+            imaging.StudyName = dto.StudyName.Trim();
+            imaging.StudyDate = dto.StudyDate!.Value;
+            imaging.Finding = Clean(dto.Finding);
+
+            DiagnosticFile? activeFile = imaging.DiagnosticFile;
+
+            if (newFileBytes != null && dto.File != null)
+            {
+                var fileId = Guid.NewGuid();
+                var originalFileName = Path.GetFileName(dto.File.FileName);
+                if (string.IsNullOrWhiteSpace(originalFileName) || !originalFileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    originalFileName = $"{Slug(dto.StudyName)}_{DateTime.UtcNow:yyyy-MM-dd}.pdf";
+                }
+
+                var storedFileName = $"{patientId}/{fileId}.pdf";
+
+                var newDiagnosticFile = new DiagnosticFile
+                {
+                    Id = fileId,
+                    PatientId = patientId,
+                    FileName = originalFileName,
+                    ContentType = "application/pdf",
+                    StoredFileName = storedFileName,
+                    FileSizeBytes = newFileBytes.Length,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                try
+                {
+                    _context.DiagnosticFiles.Add(newDiagnosticFile);
+                    imaging.DiagnosticFileId = newDiagnosticFile.Id;
+                    await _context.SaveChangesAsync();
+
+                    await _fileStorage.SaveAsync(storedFileName, newFileBytes);
+                    await transaction.CommitAsync();
+                }
+                catch
+                {
+                    await transaction.RollbackAsync();
+                    TryDeletePhysicalFile(storedFileName);
+                    throw;
+                }
+
+                activeFile = newDiagnosticFile;
+            }
+            else
+            {
+                await _context.SaveChangesAsync();
+            }
+
+            var responseDto = new ImagingResponseDto
+            {
+                ImagingId = imaging.Id,
+                PatientId = imaging.PatientId,
+                StudyName = imaging.StudyName,
+                StudyDate = imaging.StudyDate,
+                Finding = imaging.Finding,
+                DiagnosticFileId = activeFile?.Id,
+                FileName = activeFile?.FileName,
+                ContentType = activeFile?.ContentType,
+                FileUrl = activeFile != null ? BuildFileUrl(patientId, activeFile.Id) : null
+            };
+
+            return (ModifyDiagnosticStatus.Success, responseDto, null);
+        }
+
+        public async Task<ModifyDiagnosticStatus> DeleteLabResultAsync(Guid patientId, Guid id)
+        {
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return ModifyDiagnosticStatus.PatientNotFound;
+            }
+
+            if (!patient.IsActive)
+            {
+                return ModifyDiagnosticStatus.PatientInactive;
+            }
+
+            var labResult = await _context.LabResults
+                .FirstOrDefaultAsync(l => l.Id == id && l.PatientId == patientId && l.IsActive);
+
+            if (labResult == null)
+            {
+                return ModifyDiagnosticStatus.RecordNotFound;
+            }
+
+            labResult.IsActive = false;
+            await _context.SaveChangesAsync();
+
+            return ModifyDiagnosticStatus.Success;
+        }
+
+        public async Task<ModifyDiagnosticStatus> DeleteImagingAsync(Guid patientId, Guid id)
+        {
+            var patient = await _patientAccess.GetAccessiblePatients()
+                .Where(p => p.Id == patientId)
+                .Select(p => new { p.Id, p.IsActive })
+                .FirstOrDefaultAsync();
+
+            if (patient == null)
+            {
+                return ModifyDiagnosticStatus.PatientNotFound;
+            }
+
+            if (!patient.IsActive)
+            {
+                return ModifyDiagnosticStatus.PatientInactive;
+            }
+
+            var imaging = await _context.ImagingRecords
+                .FirstOrDefaultAsync(i => i.Id == id && i.PatientId == patientId && i.IsActive);
+
+            if (imaging == null)
+            {
+                return ModifyDiagnosticStatus.RecordNotFound;
+            }
+
+            imaging.IsActive = false;
+            await _context.SaveChangesAsync();
+
+            return ModifyDiagnosticStatus.Success;
+        }
+
         private Task<bool> CanAccessPatientAsync(Guid patientId)
         {
             return _patientAccess.GetAccessiblePatients()
