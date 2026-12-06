@@ -148,5 +148,50 @@ namespace RAQEEB.Controllers
                     );
             }
         }
+
+        // DELETE: api/Patients/{patientId}/treatments/{id}
+        [HttpDelete("{id:guid}")]
+        [Authorize(Roles = "Admin,Doctor,Nurse")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> DeleteTreatment(
+            Guid patientId,
+            Guid id)
+        {
+            var status = await _treatmentsService.DeleteAsync(patientId, id);
+
+            switch (status)
+            {
+                case ModifyTreatmentStatus.PatientNotFound:
+                    return NotFound(
+                        ApiResponse<object>.FailureResponse(
+                            "PATIENT_NOT_FOUND",
+                            "Patient not found or you do not have access to this patient."
+                        )
+                    );
+
+                case ModifyTreatmentStatus.PatientInactive:
+                    return Conflict(
+                        ApiResponse<object>.FailureResponse(
+                            "PATIENT_INACTIVE",
+                            "Cannot delete treatment for an inactive patient."
+                        )
+                    );
+
+                case ModifyTreatmentStatus.RecordNotFound:
+                    return NotFound(
+                        ApiResponse<object>.FailureResponse(
+                            "TREATMENT_NOT_FOUND",
+                            "Treatment record not found for this patient."
+                        )
+                    );
+
+                default:
+                    return NoContent();
+            }
+        }
     }
 }

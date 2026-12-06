@@ -18,6 +18,15 @@ namespace RAQEEB.Services.Patients
         ValidationError
     }
 
+    public enum ModifyDiagnosticStatus
+    {
+        Success,
+        PatientNotFound,
+        PatientInactive,
+        RecordNotFound,
+        ValidationError
+    }
+
     public class DiagnosticFileResult
     {
         public string FullPath { get; set; } = string.Empty;
@@ -45,5 +54,15 @@ namespace RAQEEB.Services.Patients
 
         Task<(CreateDiagnosticStatus Status, ImagingResponseDto? Result, List<ApiError>? Errors)>
             CreateImagingAsync(Guid patientId, CreateImagingDto dto);
+
+        Task<(ModifyDiagnosticStatus Status, LabResultResponseDto? Result, List<ApiError>? Errors)>
+            UpdateLabResultAsync(Guid patientId, Guid id, UpdateLabResultDto dto);
+
+        Task<(ModifyDiagnosticStatus Status, ImagingResponseDto? Result, List<ApiError>? Errors)>
+            UpdateImagingAsync(Guid patientId, Guid id, UpdateImagingDto dto);
+
+        Task<ModifyDiagnosticStatus> DeleteLabResultAsync(Guid patientId, Guid id);
+
+        Task<ModifyDiagnosticStatus> DeleteImagingAsync(Guid patientId, Guid id);
     }
 }

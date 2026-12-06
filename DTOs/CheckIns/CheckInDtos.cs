@@ -115,11 +115,22 @@ namespace RAQEEB.DTOs.CheckIns
         public List<CheckInSymptomResultDto> Symptoms { get; set; } = new();
     }
 
+    // Who sent the check-in. The check-in always belongs to the PATIENT; when a caregiver sends it,
+    // it counts exactly as the patient's own check-in, "reported by" the caregiver.
     public class CheckInSubmitterDto
     {
         public string UserId { get; set; } = string.Empty;
 
         public string Name { get; set; } = string.Empty;
+
+        // "Patient" or "Caregiver" (null only for very old check-ins of unknown origin)
+        public string? Role { get; set; }
+
+        // Caregiver's relationship to the patient at that moment (e.g. "Daughter"), null for the patient
+        public string? Relationship { get; set; }
+
+        // true = sent by the caregiver on behalf of the patient
+        public bool OnBehalfOfPatient { get; set; }
     }
 
     public class CheckInAlertDto

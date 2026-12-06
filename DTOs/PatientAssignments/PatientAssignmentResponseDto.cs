@@ -11,5 +11,10 @@
         public DateTime AssignedAt { get; set; }
 
         public bool IsActive { get; set; }
+
+        // Caregiver links only (null / false for doctors and nurses).
+        public string? Relationship { get; set; }
+
+        public bool IsPrimaryCaregiver { get; set; }
     }
 }

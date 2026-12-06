@@ -24,5 +24,9 @@
         public Guid AssignmentId { get; set; }
         public string UserId { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
+
+        // Caregivers only (null / false for doctors and nurses).
+        public string? Relationship { get; set; }
+        public bool IsPrimaryCaregiver { get; set; }
     }
 }

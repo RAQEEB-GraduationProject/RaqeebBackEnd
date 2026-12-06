@@ -1,3 +1,4 @@
+
 using Microsoft.EntityFrameworkCore;
 using RAQEEB.Common;
 using RAQEEB.Data;
@@ -79,7 +80,7 @@ namespace RAQEEB.Services.CheckIns
                 return (SubmitCheckInStatus.InvalidAnswers, null, shapeErrors);
             }
 
-            // 4. Validate + grade with the CTCAE rule engine (an empty list = grade null, risk None).
+            // 4. Validate + grade with the CTCAE rule engine.
             var evaluation = CheckInEvaluator.Evaluate(dto, _symptomLibrary);
 
             if (!evaluation.IsValid)
@@ -87,15 +88,34 @@ namespace RAQEEB.Services.CheckIns
                 return (SubmitCheckInStatus.InvalidAnswers, null, evaluation.Errors);
             }
 
-            // 5. Build the check-in with its symptoms and answers.
+            // 5. Determine who is submitting the check-in.
+            // A caregiver can submit on behalf of an assigned patient.
+            var role = _currentUser.Role;
+            string? relationship = null;
+
+            if (role == "Caregiver")
+            {
+                relationship = await _context.PatientAssignments
+                    .AsNoTracking()
+                    .Where(a => a.PatientId == patient.Id
+                        && a.UserId == userId
+                        && a.IsActive)
+                    .Select(a => a.Relationship)
+                    .FirstOrDefaultAsync();
+            }
+
+            // 6. Determine check-in type.
             var type = string.IsNullOrWhiteSpace(dto.Type)
                 ? InferType()
                 : Enum.Parse<CheckInType>(dto.Type.Trim(), ignoreCase: true);
 
+            // 7. Build the check-in with its symptoms and answers.
             var checkIn = new DailyCheckIn
             {
                 PatientId = patient.Id,
                 SubmittedByUserId = userId,
+                SubmittedByRole = role,
+                SubmittedByRelationship = relationship,
                 Type = type,
                 FeelsFine = dto.FeelsFine,
                 CheckInDate = CairoClock.Today,
@@ -133,10 +153,10 @@ namespace RAQEEB.Services.CheckIns
 
             _context.DailyCheckIns.Add(checkIn);
 
-            // 6. Vitals typed in Step 1 (saved with the same check-in).
+            // 8. Vitals typed in Step 1 (saved with the same check-in).
             _context.VitalReadings.AddRange(BuildVitals(dto.Vitals, patient.Id, checkIn));
 
-            // 7. Alert for the care team (Urgent answer, or grade 3).
+            // 9. Alert for the care team (Urgent answer, or grade 3).
             PatientAlert? alert = null;
 
             if (evaluation.AlertSeverity != null)
@@ -153,10 +173,10 @@ namespace RAQEEB.Services.CheckIns
                 _context.PatientAlerts.Add(alert);
             }
 
-            // One SaveChanges = one transaction: the check-in, its vitals and its alert are saved together or not at all.
+            // One SaveChanges = one transaction: check-in, vitals and alert are saved together.
             await _context.SaveChangesAsync();
 
-            // 8. Return the result.
+            // 10. Return the result.
             var submitter = await _context.Users
                 .AsNoTracking()
                 .Where(u => u.Id == userId)
@@ -174,7 +194,10 @@ namespace RAQEEB.Services.CheckIns
                 SubmittedBy = new CheckInSubmitterDto
                 {
                     UserId = userId,
-                    Name = GetDisplayName(submitter?.FullName, submitter?.UserName)
+                    Name = GetDisplayName(submitter?.FullName, submitter?.UserName),
+                    Role = role,
+                    Relationship = relationship,
+                    OnBehalfOfPatient = role == "Caregiver"
                 },
                 OverallGrade = checkIn.OverallGrade,
                 RiskLevel = checkIn.RiskLevel,
@@ -272,7 +295,7 @@ namespace RAQEEB.Services.CheckIns
             return result;
         }
 
-        // Loads check-ins (newest first) with symptoms, answers, submitter and alert.
+        // Loads check-ins (newest first) with symptoms, answers, submitter, patient and alert.
         private async Task<List<CheckInResponseDto>> LoadAsync(IQueryable<DailyCheckIn> query)
         {
             var rows = await query
@@ -281,6 +304,7 @@ namespace RAQEEB.Services.CheckIns
                 .Include(c => c.Symptoms)
                     .ThenInclude(s => s.Answers)
                 .Include(c => c.SubmittedBy)
+                .Include(c => c.Patient)
                 .OrderByDescending(c => c.SubmittedAt)
                 .ToListAsync();
 
@@ -309,11 +333,7 @@ namespace RAQEEB.Services.CheckIns
                         FeelsFine = c.FeelsFine,
                         CheckInDate = c.CheckInDate,
                         SubmittedAt = DateTime.SpecifyKind(c.SubmittedAt, DateTimeKind.Utc),
-                        SubmittedBy = new CheckInSubmitterDto
-                        {
-                            UserId = c.SubmittedByUserId,
-                            Name = GetDisplayName(c.SubmittedBy?.FullName, c.SubmittedBy?.UserName)
-                        },
+                        SubmittedBy = ToSubmitter(c),
                         OverallGrade = c.OverallGrade,
                         RiskLevel = c.RiskLevel,
                         HasUrgent = c.HasUrgent,
@@ -367,6 +387,24 @@ namespace RAQEEB.Services.CheckIns
                         IsUrgent = a.IsUrgent
                     })
                     .ToList()
+            };
+        }
+
+        // Older check-ins (before roles were saved): the patient's own account = "Patient".
+        private static CheckInSubmitterDto ToSubmitter(DailyCheckIn c)
+        {
+            var role = c.SubmittedByRole
+                ?? (c.Patient != null && c.SubmittedByUserId == c.Patient.UserId
+                    ? "Patient"
+                    : null);
+
+            return new CheckInSubmitterDto
+            {
+                UserId = c.SubmittedByUserId,
+                Name = GetDisplayName(c.SubmittedBy?.FullName, c.SubmittedBy?.UserName),
+                Role = role,
+                Relationship = c.SubmittedByRelationship,
+                OnBehalfOfPatient = role == "Caregiver"
             };
         }
 

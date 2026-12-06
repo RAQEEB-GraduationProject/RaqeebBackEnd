@@ -4,13 +4,19 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using RAQEEB.Common;
 using RAQEEB.Data;
+using RAQEEB.DTOs.Caregivers;
 using RAQEEB.DTOs.Common;
 using RAQEEB.DTOs.PatientAssignments;
 using RAQEEB.Entities;
+using RAQEEB.Services.Caregivers;
 using RAQEEB.Services.Patients;
 
 namespace RAQEEB.Controllers
 {
+    // ONE endpoint to link doctors, nurses AND caregivers to patients.
+    // Caregivers have 2 extra fields: Relationship (Daughter, Son, …) and IsPrimaryCaregiver
+    // (exactly one primary per patient). A caregiver can look after several patients.
+    // The caregiver app lists its patients with GET /api/Caregivers/me/patients.
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
@@ -20,13 +26,16 @@ namespace RAQEEB.Controllers
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly ICurrentUser _currentUser;
         private readonly IPatientAccessService _patientAccess;
+        private readonly ICaregiverAssignmentService _caregiverAssignments;
 
         public PatientAssignmentsController(
             ApplicationDbContext context,
             UserManager<ApplicationUser> userManager,
             ICurrentUser currentUser,
-            IPatientAccessService patientAccess)
+            IPatientAccessService patientAccess,
+            ICaregiverAssignmentService caregiverAssignments)
         {
+            _caregiverAssignments = caregiverAssignments;
             _context = context;
             _userManager = userManager;
             _currentUser = currentUser;
@@ -97,6 +106,19 @@ namespace RAQEEB.Controllers
                 );
             }
 
+            // 3b. Relationship / primary are caregiver-only fields.
+            var isCaregiver = userRoles.Contains("Caregiver");
+
+            if (!isCaregiver && (!string.IsNullOrWhiteSpace(dto.Relationship) || dto.IsPrimaryCaregiver == true))
+            {
+                return BadRequest(
+                    ApiResponse<PatientAssignmentResponseDto>.FailureResponse(
+                        "CAREGIVER_FIELDS_ONLY",
+                        "Relationship and isPrimaryCaregiver can only be set when assigning a Caregiver."
+                    )
+                );
+            }
+
             // 4. Check for an existing active assignment.
             var existingAssignment = await _context.PatientAssignments
                 .AnyAsync(a =>
@@ -115,17 +137,35 @@ namespace RAQEEB.Controllers
             }
 
             // 5. Create the assignment.
+            var makePrimary = isCaregiver && dto.IsPrimaryCaregiver == true;
+
             var assignment = new PatientAssignment
             {
                 PatientId = patient.Id,
                 UserId = user.Id,
                 AssignedAt = DateTime.UtcNow,
-                IsActive = true
+                IsActive = true,
+                Relationship = isCaregiver ? CaregiverRelationships.Normalize(dto.Relationship) : null,
+                IsPrimaryCaregiver = makePrimary
             };
 
-            _context.PatientAssignments.Add(assignment);
+            // A new primary caregiver: the old primary is cleared BEFORE the new one is saved
+            // (unique "one primary per patient" index), both in one transaction.
+            await using (var transaction = await _context.Database.BeginTransactionAsync())
+            {
+                if (makePrimary)
+                {
+                    await _caregiverAssignments.ClearPrimaryAsync(patient.Id);
+                }
 
-            await _context.SaveChangesAsync();
+                _context.PatientAssignments.Add(assignment);
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+
+            // Caregiver links: keep exactly one primary caregiver per patient – the first caregiver
+            // becomes primary automatically (no-op for doctors / nurses).
+            await _caregiverAssignments.RefreshPrimaryAsync(assignment.PatientId);
 
             // 6. Return the created assignment.
             // New API Response structure
@@ -135,7 +175,9 @@ namespace RAQEEB.Controllers
                 PatientId = assignment.PatientId,
                 UserId = assignment.UserId,
                 AssignedAt = assignment.AssignedAt,
-                IsActive = assignment.IsActive
+                IsActive = assignment.IsActive,
+                Relationship = assignment.Relationship,
+                IsPrimaryCaregiver = assignment.IsPrimaryCaregiver
             };
 
             return StatusCode(
@@ -220,9 +262,18 @@ namespace RAQEEB.Controllers
                     a.PatientId,
                     UserId = u.Id,
                     Name = u.FullName ?? u.UserName ?? string.Empty,
-                    RoleName = r.Name
+                    RoleName = r.Name,
+                    a.Relationship,
+                    a.IsPrimaryCaregiver,
+                    a.AssignedAt
                 }
             ).ToListAsync();
+
+            // Caregivers: primary first, then by date.
+            assignments = assignments
+                .OrderByDescending(a => a.IsPrimaryCaregiver)
+                .ThenBy(a => a.AssignedAt)
+                .ToList();
 
             // Match each staff member with their patient
             var patientsById = patients.ToDictionary(
@@ -242,7 +293,9 @@ namespace RAQEEB.Controllers
                 {
                     AssignmentId = assignment.AssignmentId,
                     UserId = assignment.UserId,
-                    Name = assignment.Name
+                    Name = assignment.Name,
+                    Relationship = assignment.RoleName == "Caregiver" ? assignment.Relationship : null,
+                    IsPrimaryCaregiver = assignment.RoleName == "Caregiver" && assignment.IsPrimaryCaregiver
                 };
 
                 switch (assignment.RoleName)
@@ -310,7 +363,9 @@ namespace RAQEEB.Controllers
                     AssignedUserName = a.User.UserName ?? string.Empty,
                     AssignedName = a.User.FullName ?? a.User.UserName ?? string.Empty,
                     AssignedAt = a.AssignedAt,
-                    IsActive = a.IsActive
+                    IsActive = a.IsActive,
+                    Relationship = a.Relationship,
+                    IsPrimaryCaregiver = a.IsPrimaryCaregiver
                 })
                 .FirstOrDefaultAsync();
 
@@ -378,10 +433,15 @@ namespace RAQEEB.Controllers
                 );
             }
 
-            // 3. Soft delete: deactivate the assignment.
+            // 3. Soft delete: deactivate the assignment (an inactive caregiver is never primary;
+            //    the next caregiver is promoted below).
             assignment.IsActive = false;
+            assignment.IsPrimaryCaregiver = false;
 
             await _context.SaveChangesAsync();
+
+            // Caregiver links: keep exactly one primary caregiver per patient (no-op for doctors / nurses).
+            await _caregiverAssignments.RefreshPrimaryAsync(assignment.PatientId);
 
             // 4. Return the updated assignment.
             var response = new PatientAssignmentResponseDto
@@ -390,7 +450,9 @@ namespace RAQEEB.Controllers
                 PatientId = assignment.PatientId,
                 UserId = assignment.UserId,
                 AssignedAt = assignment.AssignedAt,
-                IsActive = assignment.IsActive
+                IsActive = assignment.IsActive,
+                Relationship = assignment.Relationship,
+                IsPrimaryCaregiver = assignment.IsPrimaryCaregiver
             };
 
             return Ok(
@@ -464,10 +526,15 @@ namespace RAQEEB.Controllers
                 );
             }
 
-            // 4. Reactivate the assignment.
+            // 4. Reactivate the assignment. A caregiver comes back as NOT primary
+            //    (becomes primary below only if the patient has none).
             assignment.IsActive = true;
+            assignment.IsPrimaryCaregiver = false;
 
             await _context.SaveChangesAsync();
+
+            // Caregiver links: keep exactly one primary caregiver per patient (no-op for doctors / nurses).
+            await _caregiverAssignments.RefreshPrimaryAsync(assignment.PatientId);
 
             // 5. Return the updated assignment.
             var response = new PatientAssignmentResponseDto
@@ -476,7 +543,9 @@ namespace RAQEEB.Controllers
                 PatientId = assignment.PatientId,
                 UserId = assignment.UserId,
                 AssignedAt = assignment.AssignedAt,
-                IsActive = assignment.IsActive
+                IsActive = assignment.IsActive,
+                Relationship = assignment.Relationship,
+                IsPrimaryCaregiver = assignment.IsPrimaryCaregiver
             };
 
             return Ok(
@@ -487,7 +556,66 @@ namespace RAQEEB.Controllers
             );
         }
 
+        // PUT: api/PatientAssignments/{id}/caregiver   { "relationship": "Son", "isPrimaryCaregiver": true }
+        // Caregiver links only: change the relationship and / or make this caregiver the primary one.
+        // Full replacement: both fields are required ("relationship": null clears it).
+        [HttpPut("{id:guid}/caregiver")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> UpdateCaregiverDetails(Guid id, [FromBody] UpdateCaregiverAssignmentDto dto)
+        {
+            var status = await _caregiverAssignments.UpdateAsync(id, dto);
 
+            if (status == CaregiverAssignmentStatus.NotFound)
+            {
+                return NotFound(
+                    ApiResponse<PatientAssignmentResponseDto>.FailureResponse(
+                        "CAREGIVER_ASSIGNMENT_NOT_FOUND",
+                        "Caregiver assignment not found in your hospital (doctor / nurse assignments have no caregiver details)."
+                    )
+                );
+            }
 
+            if (status == CaregiverAssignmentStatus.AssignmentInactive)
+            {
+                return Conflict(
+                    ApiResponse<PatientAssignmentResponseDto>.FailureResponse(
+                        "ASSIGNMENT_INACTIVE",
+                        "Reactivate the assignment before editing it."
+                    )
+                );
+            }
+
+            if (status == CaregiverAssignmentStatus.CannotUnsetPrimary)
+            {
+                return Conflict(
+                    ApiResponse<PatientAssignmentResponseDto>.FailureResponse(
+                        "PRIMARY_CAREGIVER_REQUIRED",
+                        "A patient with caregivers needs a primary caregiver: make another caregiver primary instead."
+                    )
+                );
+            }
+
+            var assignment = await _context.PatientAssignments
+                .AsNoTracking()
+                .FirstAsync(a => a.Id == id);
+
+            var response = new PatientAssignmentResponseDto
+            {
+                Id = assignment.Id,
+                PatientId = assignment.PatientId,
+                UserId = assignment.UserId,
+                AssignedAt = assignment.AssignedAt,
+                IsActive = assignment.IsActive,
+                Relationship = assignment.Relationship,
+                IsPrimaryCaregiver = assignment.IsPrimaryCaregiver
+            };
+
+            return Ok(
+                ApiResponse<PatientAssignmentResponseDto>.SuccessResponse(
+                    response,
+                    "Caregiver details updated successfully."
+                )
+            );
+        }
     }
 }

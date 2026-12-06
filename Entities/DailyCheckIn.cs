@@ -19,6 +19,15 @@ namespace RAQEEB.Entities
 
         public ApplicationUser SubmittedBy { get; set; } = null!;
 
+        // Role of the sender at that moment: "Patient" or "Caregiver".
+        // A caregiver acts as the patient's supervisor: the check-in belongs to the PATIENT
+        // (PatientId) exactly as if the patient sent it, and these fields record that the
+        // caregiver sent it on the patient's behalf.
+        public string? SubmittedByRole { get; set; }
+
+        // Caregiver's relationship to the patient at that moment (e.g. "Daughter"); null for the patient.
+        public string? SubmittedByRelationship { get; set; }
+
 
 
         // Morning / Evening (a patient can still send more than one per day)

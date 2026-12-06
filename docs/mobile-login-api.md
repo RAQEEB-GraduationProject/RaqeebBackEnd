@@ -79,7 +79,7 @@ What to keep after login (store the token in **flutter_secure_storage**, never i
 | Field | Used for |
 |---|---|
 | `token` | Send on every other request: header `Authorization: Bearer <token>` |
-| `expiration` | UTC time the token stops working (2 hours after login). |
+| `expiration` | UTC time the token stops working (7 days after login). |
 | `patientId` | Patient accounts: every patient screen calls `/api/Patients/{patientId}/...` (overview, journal, appointments, labs…). Null for caregivers. |
 | `fullName` (fallback `userName`) | "Good morning, …" on Home, name in Settings. |
 | `hospitalName` | Clinic name in Settings. |
@@ -102,7 +102,7 @@ Every error has the same shape: `{ "success": false, "errorCode": "...", "messag
 ## 5. After login
 
 - **Any later request returns 401** → the token expired or the account was deactivated: delete the stored token and go back to the Login screen.
-- **Remember me:** for now keep the token while it is valid (2 hours) and send the user to Login after that. A refresh token (stay logged in for days) is planned on the backend.
+- **Remember me:** keep the token in secure storage; it is valid for **7 days**. When it expires (any request returns 401), send the user to Login. A deactivated account is blocked immediately, even with a valid token.
 - **Forgot password:** not available in the app yet – show "Please contact your hospital to reset your password." (admin password reset is planned on the backend).
 - **Change password** (Settings, optional): `POST /api/Auth/change-password` with `{ "currentPassword": "...", "newPassword": "..." }` and the token.
 

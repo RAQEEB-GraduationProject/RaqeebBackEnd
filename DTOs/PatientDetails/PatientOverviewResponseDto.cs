@@ -89,7 +89,11 @@ namespace RAQEEB.DTOs.PatientDetails
 
         public CareTeamMemberDto? Nurse { get; set; }
 
+        // The patient's primary caregiver (IsPrimaryCaregiver; if none is marked, the earliest one).
         public CareTeamMemberDto? PrimaryCaregiver { get; set; }
+
+        // ALL active caregivers of the patient (primary first). A patient can have several.
+        public List<CareTeamMemberDto> Caregivers { get; set; } = new();
     }
 
     public class CareTeamMemberDto
@@ -106,6 +110,11 @@ namespace RAQEEB.DTOs.PatientDetails
         public string Role { get; set; } = string.Empty;
 
         public DateTime AssignedAt { get; set; }
+
+        // Caregivers only: relationship to the patient (e.g. "Daughter") and primary flag.
+        public string? Relationship { get; set; }
+
+        public bool IsPrimaryCaregiver { get; set; }
     }
 
     // Filled by the Treatment / Chemotherapy module later (TreatmentCycle in the book).

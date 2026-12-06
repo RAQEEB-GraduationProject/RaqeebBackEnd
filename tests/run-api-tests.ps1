@@ -195,6 +195,7 @@ $adminPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.Int
 $admin = $null; $doctor = $null; $original = $null
 $testUser1 = $null; $testUser2 = $null; $testUser3 = $null
 $ciAssignmentId = $null
+$cgAssignmentId = $null
 $pPath = "/api/Patients/$DemoPatientId"
 
 try {
@@ -589,12 +590,118 @@ try {
     else {
         Add-Result "60" "Doctor acknowledges the alert" $false "no doctor token / doctor id / urgent alert" -Warn
     }
+
+    # ---------- Audit log (Admin only)
+    if ($doctor) {
+        $r = Invoke-Api GET "/api/AuditLogs" -Token $doctor
+        Add-Result "61" "Only Admin can read the audit log (doctor = 403)" ($r.Status -eq 403) (Get-Short $r)
+    }
+    else {
+        Add-Result "61" "Only Admin can read the audit log" $false "no doctor token (see test 28)" -Warn
+    }
+
+    $ok = Invoke-Api GET "/api/AuditLogs?action=Login&userName=$u1Name&outcome=success" -Token $admin
+    $bad = Invoke-Api GET "/api/AuditLogs?action=Login&userName=demo.doctor&outcome=failed&pageSize=5" -Token $admin
+    Add-Result "62" "Logins are recorded: successful (test patient) and failed (doctor in the app, test 43)" `
+        ($ok.Status -eq 200 -and $ok.Json.data.totalCount -ge 1 -and $bad.Status -eq 200 -and $bad.Json.data.totalCount -ge 1 -and
+         @($bad.Json.data.items | Where-Object { $_.details -like "*ROLE_NOT_ALLOWED*" }).Count -ge 1) `
+        ("success: " + (Get-Short $ok) + " | failed: " + (Get-Short $bad))
+
+    $r = Invoke-Api GET "/api/AuditLogs?patientId=$ciPatientId&action=CheckInSubmitted" -Token $admin
+    $items = @($r.Json.data.items)
+    $okCount = @($items | Where-Object { $_.succeeded }).Count
+    $failCount = @($items | Where-Object { -not $_.succeeded }).Count
+    Add-Result "63" "Check-ins recorded per patient: 3 sent + 1 rejected (test 53), by the test patient" `
+        ($r.Status -eq 200 -and $okCount -eq 3 -and $failCount -eq 1 -and
+         @($items | Where-Object { $_.userName -ne $u1Name }).Count -eq 0 -and
+         @($items | Where-Object { -not $_.succeeded })[0].statusCode -eq 400) `
+        ("sent=$okCount rejected=$failCount | " + (Get-Short $r))
+
+    $r = Invoke-Api GET "/api/AuditLogs?patientId=$DemoPatientId&action=PatientUpdated&pageSize=1" -Token $admin
+    $it = @($r.Json.data.items)[0]
+    Add-Result "64" "Patient edits recorded with who, role, time and IP" `
+        ($r.Status -eq 200 -and $null -ne $it -and $it.role -eq "Admin" -and $it.httpMethod -eq "PUT" -and
+         [bool]$it.createdAt -and [bool]$it.ipAddress -and $it.patientName) (Get-Short $r)
+
+    $r = Invoke-Api GET "/api/AuditLogs/export?userName=$u1Name" -Token $admin
+    Add-Result "65" "CSV export works and never contains passwords" `
+        ($r.Status -eq 200 -and ([string]$r.Raw).Contains("Time (UTC)") -and ([string]$r.Raw).Contains("Login") -and
+         -not ([string]$r.Raw).Contains($TestPassword)) ("HTTP $($r.Status), $(([string]$r.Raw).Length) chars")
+
+    # ---------- Caregiver assignments (same /api/PatientAssignments endpoint as doctors / nurses,
+    #            + relationship and primary caregiver; check-ins on behalf of the patient)
+    $cgUserId = ($users | Where-Object { $_.userName -eq "demo.caregiver" } | Select-Object -First 1).id
+    $docUserId = ($users | Where-Object { $_.userName -eq "demo.doctor" } | Select-Object -First 1).id
+
+    $r = Invoke-Api POST "/api/PatientAssignments" ([ordered]@{ patientId = $ciPatientId; userId = $cgUserId; relationship = "daughter" }) $admin
+    $cgAssignmentId = $r.Json.data.id
+    Add-Result "66" "Assign demo.caregiver to the test patient with PatientAssignments (Daughter, first caregiver = primary)" `
+        ($r.Status -eq 201 -and [bool]$cgAssignmentId -and $r.Json.data.relationship -eq "Daughter" -and $r.Json.data.isPrimaryCaregiver) (Get-Short $r)
+
+    $dup = Invoke-Api POST "/api/PatientAssignments" ([ordered]@{ patientId = $ciPatientId; userId = $cgUserId }) $admin
+    Add-Result "67" "Same caregiver twice = 409" ($dup.Status -eq 409 -and $dup.Json.errorCode -eq "ASSIGNMENT_ALREADY_EXISTS") (Get-Short $dup)
+
+    $badRel = Invoke-Api POST "/api/PatientAssignments" ([ordered]@{ patientId = $ciPatientId; userId = $cgUserId; relationship = "Neighbour" }) $admin
+    $docRel = Invoke-Api POST "/api/PatientAssignments" ([ordered]@{ patientId = $ciPatientId; userId = $docUserId; relationship = "Son" }) $admin
+    Add-Result "68" "Wrong relationship = 400; relationship on a doctor = 400 CAREGIVER_FIELDS_ONLY" `
+        ($badRel.Status -eq 400 -and (Test-ErrorField $badRel "relationship") -and $docRel.Status -eq 400 -and $docRel.Json.errorCode -eq "CAREGIVER_FIELDS_ONLY") `
+        ("relationship: " + (Get-Short $badRel) + " | doctor: " + (Get-Short $docRel))
+
+    $cl = Invoke-Api POST "/api/Auth/login" ([ordered]@{ userName = "demo.caregiver"; password = $DemoPassword; loginAs = "Caregiver" })
+    $cgToken = $cl.Json.data.token
+    $r = Invoke-Api GET "/api/Caregivers/me/patients" -Token $cgToken
+    $mine = @($r.Json.data.patients)
+    $tp1 = $mine | Where-Object { $_.patientId -eq $ciPatientId } | Select-Object -First 1
+    Add-Result "69" "Caregiver sees several patients (demo + test) with relationship and status" `
+        ($r.Status -eq 200 -and $mine.Count -ge 2 -and $null -ne $tp1 -and $tp1.relationship -eq "Daughter" -and $tp1.isPrimaryCaregiver -and
+         (@($mine | Where-Object { $_.patientId -eq $DemoPatientId }).Count -eq 1)) (Get-Short $r)
+
+    $r = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @([ordered]@{ code = "nausea"; answers = $nauseaGrade1 }) }) $cgToken
+    $sb = $r.Json.data.submittedBy
+    $hist = Invoke-Api GET "$ciPath`?days=1" -Token $tp
+    $first = @($hist.Json.data.checkIns)[0]
+    Add-Result "70" "Caregiver check-in is saved on the patient, reported by the caregiver" `
+        ($r.Status -eq 201 -and $r.Json.data.patientId -eq $ciPatientId -and $sb.role -eq "Caregiver" -and $sb.onBehalfOfPatient -and
+         $sb.relationship -eq "Daughter" -and $first.checkInId -eq $r.Json.data.checkInId -and $first.submittedBy.role -eq "Caregiver") (Get-Short $r)
+
+    $r = Invoke-Api PUT "/api/PatientAssignments/$cgAssignmentId/caregiver" ([ordered]@{ relationship = "Son"; isPrimaryCaregiver = $true }) $admin
+    $unset = Invoke-Api PUT "/api/PatientAssignments/$cgAssignmentId/caregiver" ([ordered]@{ relationship = "Son"; isPrimaryCaregiver = $false }) $admin
+    $missing = Invoke-Api PUT "/api/PatientAssignments/$cgAssignmentId/caregiver" "{}" $admin
+    Add-Result "71" "Edit caregiver details (200); cannot remove the only primary (409); PUT {} lists both fields (400)" `
+        ($r.Status -eq 200 -and $r.Json.data.relationship -eq "Son" -and $unset.Status -eq 409 -and $unset.Json.errorCode -eq "PRIMARY_CAREGIVER_REQUIRED" -and
+         $missing.Status -eq 400 -and (Test-ErrorField $missing "relationship") -and (Test-ErrorField $missing "isPrimaryCaregiver")) `
+        ((Get-Short $r) + " | unset: HTTP $($unset.Status) | {}: " + (Get-Short $missing))
+
+    $r = Invoke-Api GET "/api/Patients/$ciPatientId/overview" -Token $admin
+    $cgs = @($r.Json.data.careTeam.caregivers)
+    $list = Invoke-Api GET "/api/PatientAssignments/Assignments" -Token $admin
+    $row = @($list.Json.data | Where-Object { $_.patientId -eq $ciPatientId })[0]
+    $cgRow = @($row.assignedCaregivers | Where-Object { $_.userId -eq $cgUserId })[0]
+    Add-Result "72" "Overview + assignments list show the caregiver as primary with relationship" `
+        ($r.Status -eq 200 -and $cgs.Count -eq 1 -and $cgs[0].relationship -eq "Son" -and $cgs[0].isPrimaryCaregiver -and
+         $r.Json.data.careTeam.primaryCaregiver.userId -eq $cgUserId -and $null -ne $cgRow -and $cgRow.relationship -eq "Son" -and $cgRow.isPrimaryCaregiver) (Get-Short $r)
+
+    $r = Invoke-Api DELETE "/api/PatientAssignments/$cgAssignmentId" -Token $admin
+    $after = Invoke-Api GET "/api/Caregivers/me/patients" -Token $cgToken
+    $blocked = Invoke-Api POST $ciPath ([ordered]@{ symptoms = @([ordered]@{ code = "nausea"; answers = $nauseaGrade1 }) }) $cgToken
+    Add-Result "73" "Unassign the caregiver: link inactive, patient gone from the list, check-in refused (404)" `
+        ($r.Status -eq 200 -and -not $r.Json.data.isActive -and -not $r.Json.data.isPrimaryCaregiver -and
+         @($after.Json.data.patients | Where-Object { $_.patientId -eq $ciPatientId }).Count -eq 0 -and $blocked.Status -eq 404) `
+        ((Get-Short $r) + " | check-in: HTTP $($blocked.Status)")
+
+    $r = Invoke-Api PATCH "/api/PatientAssignments/$cgAssignmentId/reactivate" -Token $admin
+    $again = Invoke-Api PATCH "/api/PatientAssignments/$cgAssignmentId/reactivate" -Token $admin
+    Add-Result "74" "Reactivate (200, becomes primary again); second time = 409" `
+        ($r.Status -eq 200 -and $r.Json.data.isActive -and $r.Json.data.isPrimaryCaregiver -and $again.Status -eq 409) (Get-Short $r)
 }
 catch {
     Add-Result "!!" "Run stopped" $false $_.Exception.Message
 }
 finally {
     # ---------- Clean-up (always runs)
+    if ($admin -and $cgAssignmentId) {
+        $null = Invoke-Api DELETE "/api/PatientAssignments/$cgAssignmentId" -Token $admin
+    }
     if ($admin -and $ciAssignmentId) {
         $null = Invoke-Api DELETE "/api/PatientAssignments/$ciAssignmentId" -Token $admin
     }

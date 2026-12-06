@@ -1,3 +1,4 @@
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -62,8 +63,6 @@ namespace RAQEEB.Controllers
         }
 
         // GET: api/Patients/{patientId}/chemotherapy/current
-        // The current cycle state (day in cycle, nadir window, next infusion).
-        // data is null when the patient has no Active chemotherapy record (still 200).
         [HttpGet("current")]
         [ProducesResponseType(typeof(ApiResponse<TreatmentContextDto?>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResponse<TreatmentContextDto?>), StatusCodes.Status404NotFound)]
@@ -202,6 +201,51 @@ namespace RAQEEB.Controllers
                             "Chemotherapy record updated successfully."
                         )
                     );
+            }
+        }
+
+        // DELETE: api/Patients/{patientId}/chemotherapy/{id}
+        [HttpDelete("{id:guid}")]
+        [Authorize(Roles = "Admin,Doctor,Nurse")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> DeleteChemotherapy(
+            Guid patientId,
+            Guid id)
+        {
+            var status = await _chemotherapyService.DeleteAsync(patientId, id);
+
+            switch (status)
+            {
+                case ModifyChemotherapyStatus.PatientNotFound:
+                    return NotFound(
+                        ApiResponse<object>.FailureResponse(
+                            "PATIENT_NOT_FOUND",
+                            NotFoundMessage
+                        )
+                    );
+
+                case ModifyChemotherapyStatus.PatientInactive:
+                    return Conflict(
+                        ApiResponse<object>.FailureResponse(
+                            "PATIENT_INACTIVE",
+                            "Cannot delete chemotherapy for an inactive patient."
+                        )
+                    );
+
+                case ModifyChemotherapyStatus.RecordNotFound:
+                    return NotFound(
+                        ApiResponse<object>.FailureResponse(
+                            "CHEMOTHERAPY_NOT_FOUND",
+                            "Chemotherapy record not found for this patient."
+                        )
+                    );
+
+                default:
+                    return NoContent();
             }
         }
 

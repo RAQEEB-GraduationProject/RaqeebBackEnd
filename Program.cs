@@ -6,11 +6,14 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using RAQEEB.Common;
+using RAQEEB.Common.Audit;
 using RAQEEB.Data;
 using RAQEEB.DTOs.Common;
 using RAQEEB.Entities;
 using RAQEEB.Services.Alerts;
+using RAQEEB.Services.Audit;
 using RAQEEB.Services.Auth;
+using RAQEEB.Services.Caregivers;
 using RAQEEB.Services.CheckIns;
 using RAQEEB.Services.Diagnostics;
 using RAQEEB.Services.Patients;
@@ -28,6 +31,10 @@ builder.Services.AddControllers(options =>
         // Added as an instance so its Order (-3000) is used: it must run BEFORE the
         // automatic 400 response of [ApiController] (Order -2000). Add<T>() would run it at 0.
         options.Filters.Add(new JsonRequiredFieldsFilter());
+
+    // Audit log: records every change (and every login attempt) for ALL controllers.
+    // Very low order = runs outside the validation filters, so rejected requests are recorded too.
+    options.Filters.Add<AuditActionFilter>(AuditActionFilter.FilterOrder);
     })
     .ConfigureApiBehaviorOptions(options =>
     {
@@ -178,6 +185,14 @@ builder.Services.AddScoped<ICheckInService, CheckInService>();
 
 builder.Services.AddScoped<IAlertService, AlertService>();
 
+// Audit log: writer saves entries with its own DbContext; service reads them for the Admin.
+builder.Services.AddSingleton<IAuditLogWriter, AuditLogWriter>();
+
+builder.Services.AddScoped<IAuditLogService, AuditLogService>();
+
+// Caregiver ↔ patient links (several patients per caregiver, one primary caregiver per patient).
+builder.Services.AddScoped<ICaregiverAssignmentService, CaregiverAssignmentService>();
+
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -306,6 +321,17 @@ using (var scope = app.Services.CreateScope())
         userManager,
         roleManager,
         builder.Configuration["AdminSeed:Password"]);
+
+    // Caregiver links created before "primary caregiver" existed get one (no-op when all is fine).
+    // Never blocks startup (e.g. if the database migration has not been applied yet).
+    try
+    {
+        await services.GetRequiredService<ICaregiverAssignmentService>().FixMissingPrimariesAsync();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Could not check primary caregivers at startup.");
+    }
 
     // Fake demo users, patients, labs, imaging and PDFs - Development only.
     if (app.Environment.IsDevelopment())

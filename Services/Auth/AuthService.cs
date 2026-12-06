@@ -142,8 +142,18 @@ namespace RAQEEB.Services.Auth
                 key,
                 SecurityAlgorithms.HmacSha256);
 
+            // Token lifetime in days, from "Jwt:ExpiryDays" (default 7, allowed 1-30).
+            // A long lifetime is still safe to stop: every request re-checks that the
+            // account exists and is active (OnTokenValidated in Program.cs).
+            var expiryDays = _configuration.GetValue<int?>("Jwt:ExpiryDays") ?? 7;
+
+            if (expiryDays < 1 || expiryDays > 30)
+            {
+                expiryDays = 7;
+            }
+
             var expiration =
-                DateTime.UtcNow.AddHours(2);
+                DateTime.UtcNow.AddDays(expiryDays);
 
             var token = new JwtSecurityToken(
                 issuer: _configuration["Jwt:Issuer"],

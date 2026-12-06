@@ -59,13 +59,22 @@ namespace RAQEEB.Services.Patients
                     u.FullName,
                     u.PhoneNumber,
                     RoleName = r.Name,
-                    a.AssignedAt
+                    a.AssignedAt,
+                    a.Relationship,
+                    a.IsPrimaryCaregiver
                 }
             ).ToListAsync();
 
             var doctor = staff.FirstOrDefault(s => s.RoleName == "Doctor");
             var nurse = staff.FirstOrDefault(s => s.RoleName == "Nurse");
-            var caregiver = staff.FirstOrDefault(s => s.RoleName == "Caregiver");
+            // Caregivers: the one marked primary first, then by assignment date.
+            var caregivers = staff
+                .Where(s => s.RoleName == "Caregiver")
+                .OrderByDescending(s => s.IsPrimaryCaregiver)
+                .ThenBy(s => s.AssignedAt)
+                .ToList();
+
+            var caregiver = caregivers.FirstOrDefault();
 
             // 3. The current chemotherapy state (null when there is no Active record).
             var treatment = await _treatmentContext.GetCurrentAsync(patientId);
@@ -79,7 +88,10 @@ namespace RAQEEB.Services.Patients
                 {
                     TreatingDoctor = doctor == null ? null : Member(doctor.UserId, doctor.UserName, doctor.FullName, doctor.PhoneNumber, doctor.RoleName, doctor.AssignedAt),
                     Nurse = nurse == null ? null : Member(nurse.UserId, nurse.UserName, nurse.FullName, nurse.PhoneNumber, nurse.RoleName, nurse.AssignedAt),
-                    PrimaryCaregiver = caregiver == null ? null : Member(caregiver.UserId, caregiver.UserName, caregiver.FullName, caregiver.PhoneNumber, caregiver.RoleName, caregiver.AssignedAt)
+                    PrimaryCaregiver = caregiver == null ? null : CaregiverMember(caregiver.UserId, caregiver.UserName, caregiver.FullName, caregiver.PhoneNumber, caregiver.RoleName, caregiver.AssignedAt, caregiver.Relationship, caregiver.IsPrimaryCaregiver),
+                    Caregivers = caregivers
+                        .Select(c => CaregiverMember(c.UserId, c.UserName, c.FullName, c.PhoneNumber, c.RoleName, c.AssignedAt, c.Relationship, c.IsPrimaryCaregiver))
+                        .ToList()
                 },
                 // Filled from the Active chemotherapy record (null when there is none).
                 TreatmentProgress = treatment == null
@@ -128,6 +140,22 @@ namespace RAQEEB.Services.Patients
                     CurrentDay = treatment?.DayInCycle
                 }
             };
+        }
+
+        private static CareTeamMemberDto CaregiverMember(
+            string userId,
+            string? userName,
+            string? fullName,
+            string? phoneNumber,
+            string? role,
+            DateTime assignedAt,
+            string? relationship,
+            bool isPrimary)
+        {
+            var member = Member(userId, userName, fullName, phoneNumber, role, assignedAt);
+            member.Relationship = relationship;
+            member.IsPrimaryCaregiver = isPrimary;
+            return member;
         }
 
         private static CareTeamMemberDto Member(
