@@ -48,6 +48,10 @@ namespace RAQEEB.Data
 
         public DbSet<PatientTreatment> PatientTreatments => Set<PatientTreatment>();
 
+        public DbSet<TreatmentProtocol> TreatmentProtocols => Set<TreatmentProtocol>();
+
+        public DbSet<VitalReading> VitalReadings => Set<VitalReading>();
+
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
@@ -426,6 +430,10 @@ namespace RAQEEB.Data
                     .OnDelete(DeleteBehavior.Cascade);
 
                 entity.HasIndex(c => new { c.PatientId, c.CheckInDate });
+
+                entity.Property(c => c.Type).HasConversion<string>().HasMaxLength(20);
+
+                entity.Property(c => c.FeelsFine).HasDefaultValue(false);
             });
 
             builder.Entity<CheckInSymptom>(entity =>
@@ -598,6 +606,15 @@ namespace RAQEEB.Data
                     .OnDelete(DeleteBehavior.Restrict);
 
                 entity.HasIndex(c => new { c.PatientId, c.StartDate });
+
+                entity.Property(c => c.CurrentCycleStartDate).HasColumnType("date");
+
+                entity.Property(c => c.UpdatedByUserId).HasMaxLength(450);
+
+                entity.HasOne(c => c.Protocol)
+                    .WithMany()
+                    .HasForeignKey(c => c.ProtocolId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
             builder.Entity<PatientTreatment>(entity =>
@@ -642,6 +659,44 @@ namespace RAQEEB.Data
                     .OnDelete(DeleteBehavior.Restrict);
 
                 entity.HasIndex(t => new { t.PatientId, t.Status, t.StartDate });
+
+                entity.Property(t => t.UpdatedByUserId).HasMaxLength(450);
+            });
+
+            builder.Entity<TreatmentProtocol>(entity =>
+            {
+                entity.HasKey(p => p.Id);
+
+                entity.Property(p => p.Code).IsRequired().HasMaxLength(50);
+                entity.HasIndex(p => p.Code).IsUnique();
+
+                entity.Property(p => p.Name).IsRequired().HasMaxLength(200);
+                entity.Property(p => p.Regimen).HasMaxLength(500);
+                entity.Property(p => p.IsActive).HasDefaultValue(true);
+                entity.Property(p => p.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
+            });
+
+            builder.Entity<VitalReading>(entity =>
+            {
+                entity.HasKey(v => v.Id);
+
+                entity.Property(v => v.Type).HasConversion<string>().HasMaxLength(30);
+                entity.Property(v => v.Value).HasPrecision(7, 2);
+                entity.Property(v => v.Unit).IsRequired().HasMaxLength(20);
+                entity.Property(v => v.Source).IsRequired().HasMaxLength(20);
+                entity.Property(v => v.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
+
+                entity.HasOne(v => v.Patient)
+                    .WithMany()
+                    .HasForeignKey(v => v.PatientId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(v => v.CheckIn)
+                    .WithMany()
+                    .HasForeignKey(v => v.CheckInId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(v => new { v.PatientId, v.Type, v.MeasuredAt });
             });
         }
     }

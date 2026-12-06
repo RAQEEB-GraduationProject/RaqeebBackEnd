@@ -6,7 +6,9 @@ namespace RAQEEB.Services.Patients
     {
         Created,
         PatientNotFound,
-        PatientInactive
+        PatientInactive,
+        InvalidProtocol,
+        ActiveRecordExists
     }
 
     public enum ModifyChemotherapyStatus
@@ -14,7 +16,9 @@ namespace RAQEEB.Services.Patients
         Success,
         PatientNotFound,
         PatientInactive,
-        RecordNotFound
+        RecordNotFound,
+        InvalidProtocol,
+        ActiveRecordExists
     }
 
     public interface IPatientChemotherapyService

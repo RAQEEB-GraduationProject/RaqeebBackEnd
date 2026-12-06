@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using RAQEEB.Common;
 
 namespace RAQEEB.DTOs.PatientDetails
 {
@@ -10,6 +11,8 @@ namespace RAQEEB.DTOs.PatientDetails
 
         public Guid PatientId { get; set; }
 
+        public Guid? ProtocolId { get; set; }
+
         public string ProtocolName { get; set; } = string.Empty;
 
         // Format: yyyy-MM-dd
@@ -19,7 +22,19 @@ namespace RAQEEB.DTOs.PatientDetails
 
         public int CurrentCycle { get; set; }
 
-        public int CurrentCycleDay { get; set; }
+        // Format: yyyy-MM-dd - the real first day of the current cycle
+        public DateOnly CurrentCycleStartDate { get; set; }
+
+        // CALCULATED (Cairo today - CurrentCycleStartDate + 1). Only for Active records,
+        // null otherwise. Not an input any more: send currentCycleStartDate instead.
+        public int? CurrentCycleDay { get; set; }
+
+        // From the protocol catalog (null when the record has no protocol)
+        public int? CycleLengthDays { get; set; }
+
+        public int? NadirStartDay { get; set; }
+
+        public int? NadirEndDay { get; set; }
 
         public string? DoseAdjustment { get; set; }
 
@@ -27,6 +42,9 @@ namespace RAQEEB.DTOs.PatientDetails
         public string TreatmentStatus { get; set; } = string.Empty;
 
         public string? Notes { get; set; }
+
+        // UTC
+        public DateTime UpdatedAt { get; set; }
     }
 
     // Body of: POST /api/Patients/{patientId}/chemotherapy
@@ -36,6 +54,9 @@ namespace RAQEEB.DTOs.PatientDetails
         [StringLength(200)]
         public string ProtocolName { get; set; } = string.Empty;
 
+        // Optional: id from GET /api/TreatmentProtocols
+        public Guid? ProtocolId { get; set; }
+
         // Format: yyyy-MM-dd
         [Required]
         public DateOnly? StartDate { get; set; }
@@ -48,9 +69,9 @@ namespace RAQEEB.DTOs.PatientDetails
         [Range(1, int.MaxValue, ErrorMessage = "CurrentCycle must be at least 1.")]
         public int? CurrentCycle { get; set; }
 
+        // Format: yyyy-MM-dd - first day of the current cycle (not after today, not before StartDate)
         [Required]
-        [Range(1, int.MaxValue, ErrorMessage = "CurrentCycleDay must be at least 1.")]
-        public int? CurrentCycleDay { get; set; }
+        public DateOnly? CurrentCycleStartDate { get; set; }
 
         [StringLength(500)]
         public string? DoseAdjustment { get; set; }
@@ -65,15 +86,16 @@ namespace RAQEEB.DTOs.PatientDetails
 
         public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
         {
-            return ChemotherapyValidation.ValidateCycles(TotalCycles, CurrentCycle);
+            return ChemotherapyValidation.Validate(
+                StartDate, CurrentCycleStartDate, TotalCycles, CurrentCycle);
         }
     }
 
     // Body of: PUT /api/Patients/{patientId}/chemotherapy/{id} (full replacement)
     //
-    // Same rule as PUT /api/Patients/{id} and PUT /api/Patients/{patientId}/medical-history/{entryId}:
-    // every property MUST be in the body ([JsonRequired]).
+    // Same rule as PUT /api/Patients/{id}: every property MUST be in the body ([JsonRequired]).
     //   missing property               -> 400 VALIDATION_ERROR (nothing is changed)
+    //   "protocolId": null             -> removes the protocol link on purpose
     //   "doseAdjustment": null / ""    -> clears doseAdjustment on purpose
     //   "notes": null / ""             -> clears notes on purpose
     public class UpdateChemotherapyDto : IValidatableObject
@@ -83,6 +105,9 @@ namespace RAQEEB.DTOs.PatientDetails
         [StringLength(200)]
         public string ProtocolName { get; set; } = string.Empty;
 
+        [JsonRequired]
+        public Guid? ProtocolId { get; set; }
+
         // Format: yyyy-MM-dd
         [JsonRequired]
         [Required]
@@ -98,10 +123,10 @@ namespace RAQEEB.DTOs.PatientDetails
         [Range(1, int.MaxValue, ErrorMessage = "CurrentCycle must be at least 1.")]
         public int? CurrentCycle { get; set; }
 
+        // Format: yyyy-MM-dd
         [JsonRequired]
         [Required]
-        [Range(1, int.MaxValue, ErrorMessage = "CurrentCycleDay must be at least 1.")]
-        public int? CurrentCycleDay { get; set; }
+        public DateOnly? CurrentCycleStartDate { get; set; }
 
         [JsonRequired]
         [StringLength(500)]
@@ -119,13 +144,16 @@ namespace RAQEEB.DTOs.PatientDetails
 
         public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
         {
-            return ChemotherapyValidation.ValidateCycles(TotalCycles, CurrentCycle);
+            return ChemotherapyValidation.Validate(
+                StartDate, CurrentCycleStartDate, TotalCycles, CurrentCycle);
         }
     }
 
     internal static class ChemotherapyValidation
     {
-        public static IEnumerable<ValidationResult> ValidateCycles(
+        public static IEnumerable<ValidationResult> Validate(
+            DateOnly? startDate,
+            DateOnly? cycleStartDate,
             int? totalCycles,
             int? currentCycle)
         {
@@ -134,6 +162,21 @@ namespace RAQEEB.DTOs.PatientDetails
                 yield return new ValidationResult(
                     "CurrentCycle cannot be greater than TotalCycles.",
                     new[] { nameof(CreateChemotherapyDto.CurrentCycle) });
+            }
+
+            if (startDate.HasValue && cycleStartDate.HasValue && cycleStartDate.Value < startDate.Value)
+            {
+                yield return new ValidationResult(
+                    "CurrentCycleStartDate cannot be earlier than StartDate.",
+                    new[] { nameof(CreateChemotherapyDto.CurrentCycleStartDate) });
+            }
+
+            // The date is the real infusion day of the current cycle, so it cannot be in the future (Cairo date).
+            if (cycleStartDate.HasValue && cycleStartDate.Value > DateOnly.FromDateTime(CairoClock.Today))
+            {
+                yield return new ValidationResult(
+                    "CurrentCycleStartDate cannot be in the future.",
+                    new[] { nameof(CreateChemotherapyDto.CurrentCycleStartDate) });
             }
         }
     }

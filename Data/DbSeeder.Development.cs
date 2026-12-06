@@ -116,6 +116,8 @@ namespace RAQEEB.Data
 
             // 6. Chemotherapy protocols and medication treatments.
             await SeedDemoChemotherapyAndTreatmentsAsync(context, patientId.Value);
+
+            await SeedTreatmentProtocolsAsync(context);
         }
 
         private static async Task<ApplicationUser?> EnsureDemoUserAsync(
@@ -457,7 +459,7 @@ namespace RAQEEB.Data
                     StartDate = new DateOnly(2026, 11, 1),
                     TotalCycles = 8,
                     CurrentCycle = 3,
-                    CurrentCycleDay = 5,
+                    CurrentCycleStartDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-4),
                     DoseAdjustment = null,
                     TreatmentStatus = "Active",
                     Notes = "Patient is responding well with mild post-infusion fatigue.",
@@ -472,7 +474,7 @@ namespace RAQEEB.Data
                     StartDate = new DateOnly(2026, 5, 1),
                     TotalCycles = 6,
                     CurrentCycle = 6,
-                    CurrentCycleDay = 1,
+                    CurrentCycleStartDate = new DateOnly(2026, 6, 5),
                     DoseAdjustment = "Reduced dose by 15% on cycle 5 due to peripheral neuropathy",
                     TreatmentStatus = "Completed",
                     Notes = null,

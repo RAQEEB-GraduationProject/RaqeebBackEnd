@@ -18,6 +18,7 @@ using RAQEEB.Services.CheckIns;
 using RAQEEB.Services.Diagnostics;
 using RAQEEB.Services.Patients;
 using RAQEEB.Services.Symptoms;
+using RAQEEB.Services.Home;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -168,6 +169,13 @@ builder.Services.AddScoped<IPatientAppointmentsService, PatientAppointmentsServi
 builder.Services.AddScoped<IPatientChemotherapyService, PatientChemotherapyService>();
 
 builder.Services.AddScoped<IPatientTreatmentsService, PatientTreatmentsService>();
+
+builder.Services.AddScoped<ITreatmentContextService, TreatmentContextService>();
+
+builder.Services.AddScoped<IHomeService, HomeService>();
+
+builder.Services.Configure<CheckInScheduleOptions>(
+    builder.Configuration.GetSection(CheckInScheduleOptions.SectionName));
 
 // Daily check-in symptom library: read once from Data/SymptomLibrary/raqeeb_symptoms.json, kept in memory.
 builder.Services.AddSingleton<ISymptomLibrary, SymptomLibrary>();

@@ -1,7 +1,8 @@
-﻿namespace RAQEEB.Entities
+namespace RAQEEB.Entities
 {
     // One daily check-in sent from the patient mobile app
-    // (the patient picked one or more symptoms and answered their questions).
+    // (the patient picked one or more symptoms and answered their questions,
+    // or chose "I feel fine").
     public class DailyCheckIn
     {
         public Guid Id { get; set; } = Guid.NewGuid();
@@ -29,7 +30,13 @@
 
 
 
-        // The day in Cairo (a patient can send more than one check-in per day)
+        // Morning / Evening (a patient can still send more than one per day)
+        public CheckInType Type { get; set; } = CheckInType.Evening;
+
+        // true = the patient chose "I feel fine" (no symptoms)
+        public bool FeelsFine { get; set; }
+
+        // The day in Cairo
         public DateTime CheckInDate { get; set; }
 
         // Exact time it was received (UTC)

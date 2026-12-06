@@ -1,4 +1,4 @@
-﻿namespace RAQEEB.Common
+namespace RAQEEB.Common
 {
     // RAQEEB works in Egypt, so "today" means today in Cairo, not in UTC.
     // (Between midnight and 2-3 AM Cairo time, UTC is still "yesterday".)
@@ -12,6 +12,19 @@
                 : TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, CairoTimeZone);
 
         public static DateTime Today => Now.Date;
+
+        // A Cairo wall-clock time (e.g. today 20:30) -> the same moment in UTC.
+        public static DateTime ToUtc(DateTime cairoLocal)
+        {
+            var unspecified = DateTime.SpecifyKind(cairoLocal, DateTimeKind.Unspecified);
+
+            if (CairoTimeZone == null)
+            {
+                return DateTime.SpecifyKind(unspecified.AddHours(-2), DateTimeKind.Utc);
+            }
+
+            return TimeZoneInfo.ConvertTimeToUtc(unspecified, CairoTimeZone);
+        }
 
         // Age in full years on today's Cairo date. Null when the birth date
         // is unknown or in the future.

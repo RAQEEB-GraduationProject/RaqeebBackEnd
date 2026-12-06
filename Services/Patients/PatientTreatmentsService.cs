@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using RAQEEB.Data;
 using RAQEEB.DTOs.PatientDetails;
 using RAQEEB.Entities;
+using RAQEEB.Common;
 
 namespace RAQEEB.Services.Patients
 {
@@ -9,13 +10,16 @@ namespace RAQEEB.Services.Patients
     {
         private readonly ApplicationDbContext _context;
         private readonly IPatientAccessService _patientAccess;
+        private readonly ICurrentUser _currentUser;
 
         public PatientTreatmentsService(
             ApplicationDbContext context,
-            IPatientAccessService patientAccess)
+            IPatientAccessService patientAccess,
+            ICurrentUser currentUser)
         {
             _context = context;
             _patientAccess = patientAccess;
+            _currentUser = currentUser;
         }
 
         public async Task<List<TreatmentResponseDto>?> GetTreatmentsAsync(
@@ -134,6 +138,8 @@ namespace RAQEEB.Services.Patients
             record.EndDate = dto.EndDate;
             record.Instructions = Clean(dto.Instructions);
             record.Status = NormalizeStatus(dto.Status);
+            record.UpdatedAt = DateTime.UtcNow;
+            record.UpdatedByUserId = _currentUser.UserId;
 
             await _context.SaveChangesAsync();
 
