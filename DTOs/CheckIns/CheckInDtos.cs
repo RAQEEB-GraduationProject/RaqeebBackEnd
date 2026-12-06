@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using RAQEEB.Common;
 
@@ -10,10 +10,36 @@ namespace RAQEEB.DTOs.CheckIns
     // The backend looks everything up in the symptom library and grades it itself.
     public class SubmitCheckInDto
     {
-        [Required]
-        [MinLength(1, ErrorMessage = "Select at least one symptom.")]
+        // Optional: "Morning" or "Evening". When it is missing the server picks it
+        // from the Cairo time (before 14:00 = Morning, otherwise Evening).
+        [RegularExpression(@"^(?i)(Morning|Evening)$",
+            ErrorMessage = "Type must be one of: Morning, Evening.")]
+        public string? Type { get; set; }
+
+        // true = the patient chose "I feel fine": then symptoms must be empty.
+        public bool FeelsFine { get; set; }
+
+        // Typed by the patient in Step 1 (all optional).
+        public SubmitCheckInVitalsDto? Vitals { get; set; }
+
+        // At least one symptom unless FeelsFine = true (checked in CheckInService).
         [MaxLength(20)]
         public List<SubmitCheckInSymptomDto> Symptoms { get; set; } = new();
+    }
+
+    public class SubmitCheckInVitalsDto
+    {
+        // beats per minute (plausible range only - a typing mistake guard, not a medical limit)
+        [Range(20, 250)]
+        public int? HeartRate { get; set; }
+
+        // oxygen saturation %
+        [Range(50, 100)]
+        public int? Spo2 { get; set; }
+
+        // degrees Celsius
+        [Range(30.0, 45.0)]
+        public decimal? Temperature { get; set; }
     }
 
     public class SubmitCheckInSymptomDto
@@ -60,6 +86,12 @@ namespace RAQEEB.DTOs.CheckIns
         public Guid CheckInId { get; set; }
 
         public Guid PatientId { get; set; }
+
+        // Morning / Evening
+        public string Type { get; set; } = string.Empty;
+
+        // true when the patient chose "I feel fine"
+        public bool FeelsFine { get; set; }
 
         // Day in Cairo
         public DateTime CheckInDate { get; set; }

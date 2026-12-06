@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using RAQEEB.DTOs.Common;
 using RAQEEB.DTOs.PatientDetails;
 using RAQEEB.Services.Patients;
@@ -15,12 +16,21 @@ namespace RAQEEB.Controllers
     [Authorize]
     public class PatientChemotherapyController : ControllerBase
     {
+        private const string NotFoundMessage =
+            "Patient not found or you do not have access to this patient.";
+
         private readonly IPatientChemotherapyService _chemotherapyService;
+        private readonly ITreatmentContextService _treatmentContext;
+        private readonly IPatientAccessService _patientAccess;
 
         public PatientChemotherapyController(
-            IPatientChemotherapyService chemotherapyService)
+            IPatientChemotherapyService chemotherapyService,
+            ITreatmentContextService treatmentContext,
+            IPatientAccessService patientAccess)
         {
             _chemotherapyService = chemotherapyService;
+            _treatmentContext = treatmentContext;
+            _patientAccess = patientAccess;
         }
 
         // GET: api/Patients/{patientId}/chemotherapy
@@ -38,7 +48,7 @@ namespace RAQEEB.Controllers
                 return NotFound(
                     ApiResponse<List<ChemotherapyResponseDto>>.FailureResponse(
                         "PATIENT_NOT_FOUND",
-                        "Patient not found or you do not have access to this patient."
+                        NotFoundMessage
                     )
                 );
             }
@@ -47,6 +57,40 @@ namespace RAQEEB.Controllers
                 ApiResponse<List<ChemotherapyResponseDto>>.SuccessResponse(
                     result,
                     "Chemotherapy records retrieved successfully."
+                )
+            );
+        }
+
+        // GET: api/Patients/{patientId}/chemotherapy/current
+        // The current cycle state (day in cycle, nadir window, next infusion).
+        // data is null when the patient has no Active chemotherapy record (still 200).
+        [HttpGet("current")]
+        [ProducesResponseType(typeof(ApiResponse<TreatmentContextDto?>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ApiResponse<TreatmentContextDto?>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        public async Task<IActionResult> GetCurrent(Guid patientId)
+        {
+            var canAccess = await _patientAccess.GetAccessiblePatients()
+                .AnyAsync(p => p.Id == patientId);
+
+            if (!canAccess)
+            {
+                return NotFound(
+                    ApiResponse<TreatmentContextDto?>.FailureResponse(
+                        "PATIENT_NOT_FOUND",
+                        NotFoundMessage
+                    )
+                );
+            }
+
+            var context = await _treatmentContext.GetCurrentAsync(patientId);
+
+            return Ok(
+                ApiResponse<TreatmentContextDto?>.SuccessResponse(
+                    context,
+                    context == null
+                        ? "No active chemotherapy record."
+                        : "Current treatment retrieved successfully."
                 )
             );
         }
@@ -67,33 +111,39 @@ namespace RAQEEB.Controllers
             var (status, record) = await _chemotherapyService
                 .CreateAsync(patientId, dto);
 
-            if (status == CreateChemotherapyStatus.PatientNotFound)
+            switch (status)
             {
-                return NotFound(
-                    ApiResponse<ChemotherapyResponseDto>.FailureResponse(
-                        "PATIENT_NOT_FOUND",
-                        "Patient not found or you do not have access to this patient."
-                    )
-                );
-            }
+                case CreateChemotherapyStatus.PatientNotFound:
+                    return NotFound(
+                        ApiResponse<ChemotherapyResponseDto>.FailureResponse(
+                            "PATIENT_NOT_FOUND",
+                            NotFoundMessage
+                        )
+                    );
 
-            if (status == CreateChemotherapyStatus.PatientInactive)
-            {
-                return Conflict(
-                    ApiResponse<ChemotherapyResponseDto>.FailureResponse(
-                        "PATIENT_INACTIVE",
-                        "Cannot add chemotherapy to an inactive patient."
-                    )
-                );
-            }
+                case CreateChemotherapyStatus.PatientInactive:
+                    return Conflict(
+                        ApiResponse<ChemotherapyResponseDto>.FailureResponse(
+                            "PATIENT_INACTIVE",
+                            "Cannot add chemotherapy to an inactive patient."
+                        )
+                    );
 
-            return StatusCode(
-                StatusCodes.Status201Created,
-                ApiResponse<ChemotherapyResponseDto>.SuccessResponse(
-                    record!,
-                    "Chemotherapy record added successfully."
-                )
-            );
+                case CreateChemotherapyStatus.InvalidProtocol:
+                    return InvalidProtocol();
+
+                case CreateChemotherapyStatus.ActiveRecordExists:
+                    return ActiveRecordExists();
+
+                default:
+                    return StatusCode(
+                        StatusCodes.Status201Created,
+                        ApiResponse<ChemotherapyResponseDto>.SuccessResponse(
+                            record!,
+                            "Chemotherapy record added successfully."
+                        )
+                    );
+            }
         }
 
         // PUT: api/Patients/{patientId}/chemotherapy/{id}
@@ -119,7 +169,7 @@ namespace RAQEEB.Controllers
                     return NotFound(
                         ApiResponse<ChemotherapyResponseDto>.FailureResponse(
                             "PATIENT_NOT_FOUND",
-                            "Patient not found or you do not have access to this patient."
+                            NotFoundMessage
                         )
                     );
 
@@ -139,6 +189,12 @@ namespace RAQEEB.Controllers
                         )
                     );
 
+                case ModifyChemotherapyStatus.InvalidProtocol:
+                    return InvalidProtocol();
+
+                case ModifyChemotherapyStatus.ActiveRecordExists:
+                    return ActiveRecordExists();
+
                 default:
                     return Ok(
                         ApiResponse<ChemotherapyResponseDto>.SuccessResponse(
@@ -147,6 +203,33 @@ namespace RAQEEB.Controllers
                         )
                     );
             }
+        }
+
+        private IActionResult InvalidProtocol()
+        {
+            const string message = "The protocol does not exist or is not active.";
+
+            return BadRequest(
+                ApiResponse<ChemotherapyResponseDto>.FailureResponse(
+                    "INVALID_PROTOCOL",
+                    message,
+                    new List<ApiError>
+                    {
+                        new ApiError { Field = "ProtocolId", Message = message }
+                    }
+                )
+            );
+        }
+
+        private IActionResult ActiveRecordExists()
+        {
+            return Conflict(
+                ApiResponse<ChemotherapyResponseDto>.FailureResponse(
+                    "ACTIVE_CHEMOTHERAPY_EXISTS",
+                    "This patient already has an active chemotherapy record. " +
+                    "Set it to Completed or On Hold first."
+                )
+            );
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using RAQEEB.Common;
 using RAQEEB.Data;
 using RAQEEB.DTOs.CheckIns;
@@ -31,6 +31,9 @@ namespace RAQEEB.Services.CheckIns
         public async Task<(SubmitCheckInStatus Status, CheckInResponseDto? CheckIn, List<ApiError> Errors)>
             SubmitAsync(Guid patientId, SubmitCheckInDto dto)
         {
+            // A JSON "symptoms": null must not crash the rest of the method.
+            dto.Symptoms ??= new List<SubmitCheckInSymptomDto>();
+
             // 1. Find the patient (Patient: only themselves; Caregiver: only assigned patients).
             var patient = await _patientAccess.GetAccessiblePatients()
                 .Where(p => p.Id == patientId)
@@ -50,7 +53,33 @@ namespace RAQEEB.Services.CheckIns
                 return (SubmitCheckInStatus.PatientInactive, null, new List<ApiError>());
             }
 
-            // 3. Validate + grade with the CTCAE rule engine.
+            // 3. "I feel fine" or at least one symptom - never both, never neither.
+            var shapeErrors = new List<ApiError>();
+
+            if (dto.FeelsFine && dto.Symptoms.Count > 0)
+            {
+                shapeErrors.Add(new ApiError
+                {
+                    Field = "symptoms",
+                    Message = "Symptoms must be empty when feelsFine is true."
+                });
+            }
+
+            if (!dto.FeelsFine && dto.Symptoms.Count == 0)
+            {
+                shapeErrors.Add(new ApiError
+                {
+                    Field = "symptoms",
+                    Message = "Select at least one symptom, or choose \"I feel fine\"."
+                });
+            }
+
+            if (shapeErrors.Count > 0)
+            {
+                return (SubmitCheckInStatus.InvalidAnswers, null, shapeErrors);
+            }
+
+            // 4. Validate + grade with the CTCAE rule engine (an empty list = grade null, risk None).
             var evaluation = CheckInEvaluator.Evaluate(dto, _symptomLibrary);
 
             if (!evaluation.IsValid)
@@ -58,11 +87,17 @@ namespace RAQEEB.Services.CheckIns
                 return (SubmitCheckInStatus.InvalidAnswers, null, evaluation.Errors);
             }
 
-            // 4. Build the check-in with its symptoms and answers.
+            // 5. Build the check-in with its symptoms and answers.
+            var type = string.IsNullOrWhiteSpace(dto.Type)
+                ? InferType()
+                : Enum.Parse<CheckInType>(dto.Type.Trim(), ignoreCase: true);
+
             var checkIn = new DailyCheckIn
             {
                 PatientId = patient.Id,
                 SubmittedByUserId = userId,
+                Type = type,
+                FeelsFine = dto.FeelsFine,
                 CheckInDate = CairoClock.Today,
                 SubmittedAt = DateTime.UtcNow,
                 OverallGrade = evaluation.OverallGrade,
@@ -98,7 +133,10 @@ namespace RAQEEB.Services.CheckIns
 
             _context.DailyCheckIns.Add(checkIn);
 
-            // 5. Alert for the care team (Urgent answer, or grade 3).
+            // 6. Vitals typed in Step 1 (saved with the same check-in).
+            _context.VitalReadings.AddRange(BuildVitals(dto.Vitals, patient.Id, checkIn));
+
+            // 7. Alert for the care team (Urgent answer, or grade 3).
             PatientAlert? alert = null;
 
             if (evaluation.AlertSeverity != null)
@@ -115,10 +153,10 @@ namespace RAQEEB.Services.CheckIns
                 _context.PatientAlerts.Add(alert);
             }
 
-            // One SaveChanges = one transaction: the check-in and its alert are saved together or not at all.
+            // One SaveChanges = one transaction: the check-in, its vitals and its alert are saved together or not at all.
             await _context.SaveChangesAsync();
 
-            // 6. Return the result.
+            // 8. Return the result.
             var submitter = await _context.Users
                 .AsNoTracking()
                 .Where(u => u.Id == userId)
@@ -129,6 +167,8 @@ namespace RAQEEB.Services.CheckIns
             {
                 CheckInId = checkIn.Id,
                 PatientId = checkIn.PatientId,
+                Type = checkIn.Type.ToString(),
+                FeelsFine = checkIn.FeelsFine,
                 CheckInDate = checkIn.CheckInDate,
                 SubmittedAt = checkIn.SubmittedAt,
                 SubmittedBy = new CheckInSubmitterDto
@@ -193,6 +233,45 @@ namespace RAQEEB.Services.CheckIns
             return checkIns.FirstOrDefault();
         }
 
+        // When the app does not send a type: before 14:00 Cairo time = Morning.
+        private static CheckInType InferType()
+        {
+            return CairoClock.Now.Hour < 14 ? CheckInType.Morning : CheckInType.Evening;
+        }
+
+        private static List<VitalReading> BuildVitals(
+            SubmitCheckInVitalsDto? vitals,
+            Guid patientId,
+            DailyCheckIn checkIn)
+        {
+            var result = new List<VitalReading>();
+
+            if (vitals == null)
+            {
+                return result;
+            }
+
+            void Add(VitalType type, decimal value, string unit)
+            {
+                result.Add(new VitalReading
+                {
+                    PatientId = patientId,
+                    CheckInId = checkIn.Id,
+                    Type = type,
+                    Value = value,
+                    Unit = unit,
+                    MeasuredAt = checkIn.SubmittedAt,
+                    Source = "Manual"
+                });
+            }
+
+            if (vitals.HeartRate.HasValue) Add(VitalType.HeartRate, vitals.HeartRate.Value, "bpm");
+            if (vitals.Spo2.HasValue) Add(VitalType.SpO2, vitals.Spo2.Value, "%");
+            if (vitals.Temperature.HasValue) Add(VitalType.Temperature, vitals.Temperature.Value, "°C");
+
+            return result;
+        }
+
         // Loads check-ins (newest first) with symptoms, answers, submitter and alert.
         private async Task<List<CheckInResponseDto>> LoadAsync(IQueryable<DailyCheckIn> query)
         {
@@ -226,6 +305,8 @@ namespace RAQEEB.Services.CheckIns
                     {
                         CheckInId = c.Id,
                         PatientId = c.PatientId,
+                        Type = c.Type.ToString(),
+                        FeelsFine = c.FeelsFine,
                         CheckInDate = c.CheckInDate,
                         SubmittedAt = DateTime.SpecifyKind(c.SubmittedAt, DateTimeKind.Utc),
                         SubmittedBy = new CheckInSubmitterDto

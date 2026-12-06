@@ -9,13 +9,16 @@ namespace RAQEEB.Services.Patients
     {
         private readonly ApplicationDbContext _context;
         private readonly IPatientAccessService _patientAccess;
+        private readonly ITreatmentContextService _treatmentContext;
 
         public PatientOverviewService(
             ApplicationDbContext context,
-            IPatientAccessService patientAccess)
+            IPatientAccessService patientAccess,
+            ITreatmentContextService treatmentContext)
         {
             _context = context;
             _patientAccess = patientAccess;
+            _treatmentContext = treatmentContext;
         }
 
         public async Task<PatientOverviewResponseDto?> GetOverviewAsync(
@@ -64,7 +67,10 @@ namespace RAQEEB.Services.Patients
             var nurse = staff.FirstOrDefault(s => s.RoleName == "Nurse");
             var caregiver = staff.FirstOrDefault(s => s.RoleName == "Caregiver");
 
-            // 3. Build the response.
+            // 3. The current chemotherapy state (null when there is no Active record).
+            var treatment = await _treatmentContext.GetCurrentAsync(patientId);
+
+            // 4. Build the response.
             return new PatientOverviewResponseDto
             {
                 // ----- NEW structure -----
@@ -75,10 +81,18 @@ namespace RAQEEB.Services.Patients
                     Nurse = nurse == null ? null : Member(nurse.UserId, nurse.UserName, nurse.FullName, nurse.PhoneNumber, nurse.RoleName, nurse.AssignedAt),
                     PrimaryCaregiver = caregiver == null ? null : Member(caregiver.UserId, caregiver.UserName, caregiver.FullName, caregiver.PhoneNumber, caregiver.RoleName, caregiver.AssignedAt)
                 },
-                // No treatment cycles in the database yet.
-                TreatmentProgress = null,
+                // Filled from the Active chemotherapy record (null when there is none).
+                TreatmentProgress = treatment == null
+                    ? null
+                    : new TreatmentProgressDto
+                    {
+                        TreatmentStatus = treatment.TreatmentStatus,
+                        CurrentCycle = treatment.CurrentCycle,
+                        TotalCycles = treatment.TotalCycles,
+                        CurrentDay = treatment.DayInCycle
+                    },
 
-                // ----- OLD structure (deprecated, unchanged values) -----
+                // ----- OLD structure (deprecated, same values as before) -----
                 PatientHeader = new PatientHeaderDto
                 {
                     PatientId = patient.Id,
@@ -100,16 +114,18 @@ namespace RAQEEB.Services.Patients
                 {
                     CancerType = patient.Diagnosis,
                     Stage = patient.Stage,
-                    Protocol = patient.Protocol,
+                    Protocol = treatment?.ProtocolName ?? patient.Protocol,
                     TreatingDoctor = doctor == null
                         ? null
                         : new TreatingDoctorDto
                         {
                             DoctorId = doctor.UserId,
                             Name = GetDisplayName(doctor.FullName, doctor.UserName)
-                        }
-                    // TreatmentStatus, CurrentCycle, TotalCycles and CurrentDay
-                    // stay null until the Chemotherapy module (Module 2).
+                        },
+                    TreatmentStatus = treatment?.TreatmentStatus,
+                    CurrentCycle = treatment?.CurrentCycle,
+                    TotalCycles = treatment?.TotalCycles,
+                    CurrentDay = treatment?.DayInCycle
                 }
             };
         }
