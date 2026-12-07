@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace RAQEEB.DTOs.PatientDetails
 {
@@ -100,6 +101,39 @@ namespace RAQEEB.DTOs.PatientDetails
         [Required]
         public string ProviderId { get; set; } = string.Empty;
 
+        [StringLength(300)]
+        public string? Location { get; set; }
+    }
+
+    // Body of: PUT /api/Patients/{patientId}/appointments/{appointmentId} (full replacement)
+    //
+    // Same rule as the other PUT endpoints: every property MUST be in the body ([JsonRequired]).
+    //   missing property      -> 400 VALIDATION_ERROR (nothing is changed)
+    //   "location": null / "" -> clears the location on purpose
+    //   the other four        -> cannot be cleared (required values)
+    public class UpdateAppointmentDto
+    {
+        [JsonRequired]
+        [Required]
+        [StringLength(200)]
+        public string Title { get; set; } = string.Empty;
+
+        // Format: yyyy-MM-dd (past dates are allowed)
+        [JsonRequired]
+        [Required]
+        public DateOnly? AppointmentDate { get; set; }
+
+        // Format: HH:mm:ss
+        [JsonRequired]
+        [Required]
+        public TimeOnly? AppointmentTime { get; set; }
+
+        // The user id of a Doctor in the same hospital
+        [JsonRequired]
+        [Required]
+        public string ProviderId { get; set; } = string.Empty;
+
+        [JsonRequired]
         [StringLength(300)]
         public string? Location { get; set; }
     }

@@ -43,6 +43,8 @@
             ["PatientTreatments.UpdateTreatment"] = new("TreatmentUpdated", "Treatment", "Updated a treatment record"),
             ["PatientCare.AddJournalEntry"] = new("JournalEntryAdded", "JournalEntry", "Added a journal entry"),
             ["PatientCare.AddAppointment"] = new("AppointmentAdded", "Appointment", "Added an appointment"),
+            ["PatientCare.UpdateAppointment"] = new("AppointmentUpdated", "Appointment", "Updated an appointment"),
+            ["PatientCare.DeleteAppointment"] = new("AppointmentDeleted", "Appointment", "Deleted an appointment"),
 
             // ---------- Caregivers (assigned with PatientAssignments above)
             ["PatientAssignments.UpdateCaregiverDetails"] = new("CaregiverDetailsUpdated", "Assignment", "Updated a caregiver's relationship / primary flag"),
